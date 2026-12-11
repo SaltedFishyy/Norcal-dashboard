@@ -331,3 +331,13 @@ test('SC5 failed label restoration preserves capture stop reason', async () => {
   assert.equal(summary.status, 'stopped');
   assert.equal(summary.stop_reason, 'capture:SelectorError');
 });
+
+
+test('MS normalizes string pagination across station list pages', async () => {
+  const h = batchFixture({ lists: { SFO01: Array.from({ length: 150 }, (_, i) => record('SFO01', i + 1)) },
+    mutateBody: body => ({ ...body, data: { ...body.data, total: String(body.data.total),
+      current: String(body.data.current), size: String(body.data.size), pages: '0' } }) });
+  assert.equal(await h.run(), 0);
+  assert.equal(h.snapshots.SFO01.total, 150);
+  assert.equal(h.events.filter(event => event.includes('next-btn')).length, 1);
+});

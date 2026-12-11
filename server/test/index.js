@@ -7,6 +7,8 @@ import './t7.test.js';
 import './profile-typography.test.js';
 import './station-preference.test.js';
 import './rd1.test.js';
+import './list-page.test.js';
+import './route-detail-duplicates.test.js';
 import './route-detail-batch.test.js';
 import './multi-station-batch.test.js';
 import './station-switch.test.js';

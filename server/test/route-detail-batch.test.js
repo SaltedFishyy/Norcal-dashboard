@@ -749,3 +749,16 @@ test('RD3-16 diagnostic total deadline is 9000ms', async t => {
   t.mock.timers.tick(1);
   assert.equal(await pending, null);
 });
+
+
+test('route name queries normalize pagination in filtered and restored lists', async () => {
+  const h = pageSession({ body: { data: { records, total: '3', current: '1', size: '100' } },
+    nextBodies: [{ data: { records: [records[0]], total: '1', current: '1', size: '100' } },
+      { data: { records, total: '3', current: '1', size: '100' } }] });
+  await h.session({ baseUrl: 'https://example.invalid/areaDepiction', station: 'SFO01', batch: true }, async context => {
+    context.allowNameFilter();
+    const input = context.page.locator('synthetic-input');
+    assert.equal((await context.queryRouteName(input, 'MOCK-001', 1000)).data.total, 1);
+    assert.equal((await context.queryRouteName(input, '', 1000)).data.total, 3);
+  });
+});

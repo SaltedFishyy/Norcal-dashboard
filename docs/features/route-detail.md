@@ -20,6 +20,7 @@
 | R2 | 第一版只支持单 Route：`npm run dms:scrape-route-detail -- --route SFO01-001`。真实验证只做 SFO01-001 |
 | R3 | 输出独立文件 `runtime-data/route-details.json`，按 `route_id` 保存；**不修改 `route-profiles.json`** |
 | R4 | ZIP 逻辑唯一标识：`route_id + postal_code` |
+| R4a | （Product Owner 2026-12-10）DMS 在同一 Route 内返回重复 ZIP 时：重复行**所有字段完全相同**就合并成一行（保留第一次出现的位置）；内容有任何不同仍停止（`SchemaError`）。ZIP 明细（`getRoadAreaContent`）和产能按邮编（`postalCodeDimension`）两处都按此规则。起因：2026-12-10 SFO01-021（route_id 1100）返回了重复 ZIP。实现见 LPN-T3 |
 | R5 | `postalCodeTag` 只保存原值（`postal_code_tag`），**不解释**为 NEW，等更多样本确认 |
 | R6 | First-mile Distance 保留并显示，但它是 Route 级的「所属路区首单里程」，只是在每个 ZIP 行重复显示，不是 ZIP 独立指标 |
 | R7 | 百分比字段保存 DMS 原始小数；前端显示时 ×100 加 `%`，不修改原始数据 |

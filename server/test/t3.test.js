@@ -163,7 +163,7 @@ function pageHarness({ login = false, password = false, requests = 1, status, tr
   return {events,logs,get closes(){return closes;},run:()=>captureRoutePortrait({browserType,statePath:'/outside/state.json',baseUrl:url,station:'SFO01',log:s=>logs.push(s)})};
 }
 test('page capture returns original body, follows permitted controls and closes browser', async()=>{
-  const h=pageHarness();const result=await h.run();assert.equal(result.body,fixture);assert.equal(result.listRequestCount,1);assert.equal(result.requestCount,1);
+  const h=pageHarness();const result=await h.run();assert.deepEqual(result.body,fixture);assert.equal(result.listRequestCount,1);assert.equal(result.requestCount,1);
   assert.deepEqual(h.events,['展开','.dbuMicroSysApp-select-selector','station-option','Escape','.vxe-pager--sizes','.vxe-select-option:visible','查询']);assert.ok(h.closes);
   assert.doesNotMatch(h.logs.join('\n'),/example.invalid|ignored|DSP-ALPHA/);
 });
@@ -175,7 +175,7 @@ test('page capture ignores late unfiltered, wrong-size and malformed list respon
     { transitStationCodeList: ['synthetic-station'], pageSize: 20 },
     null, new Error('synthetic JSON parse failure'),
   ] });
-  assert.equal((await h.run()).body, fixture);
+  assert.deepEqual((await h.run()).body, fixture);
   assert.equal(h.events.filter(event => event === '查询').length, 1);
 });
 for(const options of [{login:true},{password:true}])test('login detection stops without UI operations',async()=>{

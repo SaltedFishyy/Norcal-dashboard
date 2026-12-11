@@ -3,6 +3,12 @@ import { NeedsLoginError, SelectorError, LoadLimitError, CircuitBreakerError, Ca
 import { withPortraitPage, hasVisiblePortraitModal } from './portrait-page.js';
 const pathname = (url) => new URL(url).pathname;
 
+export function sameRouteId(value, routeId) {
+  if (typeof value === 'number') return value === routeId;
+  return typeof value === 'string' && /^\d+$/.test(value)
+    && Number.isSafeInteger(Number(value)) && Number(value) === routeId;
+}
+
 function inspectVisibleTableBody(elements, scroll) {
   const visible = elements.filter(element => element.getClientRects().length > 0);
   if (visible.length !== 1 || scroll === undefined) return { count: visible.length, moved: false };
@@ -355,7 +361,7 @@ export async function captureRouteDetailOnPage(context, { routeName, routeId }) 
     for (const item of [contentResponse, headerResponse]) {
       let id;
       try { id = item.request().postDataJSON()?.roadAreaId; } catch { throw new CaptureError(); }
-      if (id !== routeId) throw new CaptureError();
+      if (!sameRouteId(id, routeId)) throw new CaptureError();
     }
     const [contentBody, headerBody] = await guarded(() => Promise.all([contentResponse.json(), headerResponse.json()]));
     if (headerBody?.data?.roadAreaName !== routeName) throw new CaptureError();
@@ -364,7 +370,7 @@ export async function captureRouteDetailOnPage(context, { routeName, routeId }) 
     const capacityResponseFor = endpoint => page.waitForResponse(item => {
       if (!pathname(item.url()).endsWith('/roadAreaPortraitDetails/details/businessPropertiesProductionCapacity/' + endpoint)
         || item.request().method() !== 'POST') return false;
-      try { return item.request().postDataJSON()?.roadAreaId === routeId; } catch { return false; }
+      try { return sameRouteId(item.request().postDataJSON()?.roadAreaId, routeId); } catch { return false; }
     }, { timeout: 30000 });
     const capacityHeaderPending = capacityResponseFor('header');
     const postalPending = capacityResponseFor('details/postalCodeDimension');
@@ -397,7 +403,7 @@ export async function captureRouteDetailOnPage(context, { routeName, routeId }) 
     async function validateResponse(response) {
       let id;
       try { id = response.request().postDataJSON()?.roadAreaId; } catch { throw new CaptureError(); }
-      if (id !== routeId) throw new CaptureError();
+      if (!sameRouteId(id, routeId)) throw new CaptureError();
       const value = await guarded(() => response.json());
       if (value?.data?.roadAreaName !== undefined && value.data.roadAreaName !== routeName) throw new CaptureError();
       return value;

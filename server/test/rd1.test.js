@@ -10,7 +10,7 @@ import { transformRouteDetail } from '../src/transform/route-detail.js';
 import { SchemaError } from '../src/transform/route-profile.js';
 import { StoreError } from '../src/store/route-profiles-file.js';
 import { saveRouteDetail, getRouteDetail, RouteDetailNotFoundError, RouteDetailInvalidError } from '../src/store/route-details-file.js';
-import { captureRouteDetail, classifyClickWaitReason } from '../src/dms/route-detail-page.js';
+import { captureRouteDetail, classifyClickWaitReason, sameRouteId } from '../src/dms/route-detail-page.js';
 import { captureRoutePortrait, DmsLanguageError, NeedsLoginError, CaptureError, SelectorError, LoadLimitError, CircuitBreakerError } from '../src/dms/route-profile-page.js';
 import { runRouteDetailScrape } from '../bin/dms-scrape-route-detail.js';
 import { runRouteDetailsBatch } from '../bin/dms-scrape-route-details.js';
@@ -165,7 +165,7 @@ function evaluate(fn, nodes, argument, hitBlocked = false) {
 }
 
 function pageHarness({ records, english = false, login = false, password = false, status, listRequests = 1, detailRequests = 2,
-  wrongId, wrongHeaderId, wrongHeader, virtual = false, missingRow = false, ambiguousAction = false, ambiguousDetail = false, mixedSection = false,
+  wrongId, wrongHeaderId, wrongHeader, requestId = 900101, virtual = false, missingRow = false, ambiguousAction = false, ambiguousDetail = false, mixedSection = false,
   modalDelay = 0, detailDelay = 0, missingDetail = false, actionError, actionDelay = 0, missingAction = false,
   missingModal = false, pendingNavigation = false, navigationStatus, navigationPaths = [],
   changedRowId = false, occludedFor = 0, hitBlockedFor = 0, wrongCapacityId, wrongPostalId, wrongCapacityName = false,
@@ -180,7 +180,7 @@ function pageHarness({ records, english = false, login = false, password = false
   let buttonChecks = 0, failedClicks = 0;
   const listeners = new Set();
   const capacityListeners = new Map();
-  const emitCapacity = (endpoint, id = 900101) => {
+  const emitCapacity = (endpoint, id = requestId) => {
     const req = { ...detailRequest(endpoint), postDataJSON: () => ({ roadAreaId: id }) };
     if (countCapacityRequests) page.emit('request', req);
     const reply = response(req, endpoint.endsWith('/header')
@@ -192,7 +192,7 @@ function pageHarness({ records, english = false, login = false, password = false
   const list = { data: { records: records ?? [{ roadAreaId: 900101, roadAreaName: 'MOCK-001-extra', transitStationName: 'SFO01' }, { roadAreaId: 900101, roadAreaName: 'MOCK-001', transitStationName: 'SFO01' }] } };
   const request = (suffix, body) => ({ url: () => `https://example.invalid/prod-api/dlvs-dataApi/roadAreaPortrait/home/${suffix}`, method: () => 'POST', postDataJSON: () => body });
   const listRequest = () => request('frontPage/queryList/pagination', { transitStationCodeList: ['SFO01'], pageSize: 100 });
-  const detailRequest = (endpoint) => request(`roadAreaPortraitDetails/details/${endpoint}`, { roadAreaId: endpoint === 'getRoadAreaHeader' ? wrongHeaderId ?? wrongId ?? 900101 : wrongId ?? 900101 });
+  const detailRequest = (endpoint) => request(`roadAreaPortraitDetails/details/${endpoint}`, { roadAreaId: endpoint === 'getRoadAreaHeader' ? wrongHeaderId ?? wrongId ?? requestId : wrongId ?? requestId });
   const response = (req, body) => ({ url: req.url, request: () => req, status: () => 200, json: async () => body });
   const row = new Tree('tr', '', [new Tree('td', 'MOCK-001')]); row.setAttribute('rowid', 'mock-row');
   const bodyNode = new Tree('div'); bodyNode.clientHeight = 100; bodyNode.scrollTop = 0;
@@ -314,7 +314,7 @@ function pageHarness({ records, english = false, login = false, password = false
       if (selector === '[data-rd1-target="capacity"]') {
         assert.ok(listeners.has('businessPropertiesProductionCapacity/header'));
         assert.ok(listeners.has('businessPropertiesProductionCapacity/details/postalCodeDimension'));
-        emitCapacity('businessPropertiesProductionCapacity/header', wrongCapacityId ?? 900101);
+        emitCapacity('businessPropertiesProductionCapacity/header', wrongCapacityId ?? requestId);
         if (wrongCapacityId) capacityListeners.get('businessPropertiesProductionCapacity/header').reject(new Error('synthetic header timeout'));
         if (stalePostal) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension', 2);
         if (autoPostal) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension');
@@ -323,7 +323,7 @@ function pageHarness({ records, english = false, login = false, password = false
         assert.ok(listeners.has('businessPropertiesProductionCapacity/details/postalCodeDimension'));
         assert.equal(postalTabs[0].getAttribute('data-rd1-target'), 'postal');
         if (!postalStuck) { if (clickDelay) pendingSelection = { selected: true, at: tabElapsed + clickDelay }; else setTabs(true); }
-        if (!postalTimeout) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension', wrongPostalId ?? 900101);
+        if (!postalTimeout) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension', wrongPostalId ?? requestId);
         if (wrongPostalId || postalTimeout) capacityListeners.get('businessPropertiesProductionCapacity/details/postalCodeDimension').reject(new Error('page.waitForResponse: Timeout 30000ms exceeded'));
       }
       if (selector === '[data-rd1-target="date"]') {
@@ -700,6 +700,24 @@ test('RD4 row five re-resolves changed IDs and clicks only the hit-tested fixed-
   }
 });
 
+test('route request IDs accept only numbers or safe decimal integer strings', () => {
+  assert.equal(sameRouteId(913, 913), true);
+  assert.equal(sameRouteId('913', 913), true);
+  for (const value of ['914', '913 ', '9.13e2', '0x391', '', null, undefined, {}]) {
+    assert.equal(sameRouteId(value, 913), false);
+  }
+  assert.equal(sameRouteId('9007199254740993', 9007199254740993), false);
+});
+
+test('route detail accepts string request IDs through capacity and postal capture', async () => {
+  const h = pageHarness({ requestId: '900101' });
+  assert.deepEqual((await h.run()).capacityBody, { data: [] });
+  for (const selector of ['[data-rd1-target="difficulty"]', '[data-rd1-target="capacity"]', '[data-rd1-target="postal"]']) {
+    assert.ok(h.clicks.includes(selector));
+  }
+  await assert.rejects(pageHarness({ requestId: '900102' }).run(), CaptureError);
+});
+
 test('RD4 capacity controls, title, route name and both request IDs fail closed', async () => {
   const good = pageHarness(); const result = await good.run();
   assert.deepEqual(result.capacityBody, { data: [] });
@@ -746,7 +764,7 @@ test('RD4 transform merges exact ZIP strings, preserves fractions and flags miss
     const zip = transform(body).route.zips[0];
     assert.equal(zip.pickup_volume_daily, null); assert.ok(zip.parse_errors.some(error => error.field === 'pickup_volume_daily'));
   }
-  for (const data of [{}, [null], [{ postalCode: 123 }], [{ postalCode: '00123' }, { postalCode: '00123' }]]) {
+  for (const data of [{}, [null], [{ postalCode: 123 }], [{ postalCode: '00123', receiptQty: 1 }, { postalCode: '00123', receiptQty: 2 }]]) {
     assert.throws(() => transform({ ...input(), capacityBody: { data } }), SchemaError);
   }
 });
@@ -1029,8 +1047,8 @@ test('PL heading, five metrics and footer retain profile values and detail ZIP c
     assert.equal(e['detail-summary'].textContent, 'MOCKA · Mock DSP · Route ID 900101 · ' + count + ' 个 ZIP · 11/08 的数据');
     assert.equal(e['detail-difficulty'].children[0].textContent, row.route_difficulty);
     const info = metricValues(e);
-    assert.deepEqual(Object.keys(info), ['Pickup Volume', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
-    assert.equal(info['Pickup Volume'].textContent, '12,345'); assert.equal(info.PPH.textContent, '30.00');
+    assert.deepEqual(Object.keys(info), ['总单量', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
+    assert.equal(info['总单量'].textContent, '12,345'); assert.equal(info.PPH.textContent, '30.00');
     assert.equal(info['首公里距离 (mi)'].textContent, '3.90'); assert.equal(info['首票价格'].textContent, '—');
     assert.equal(info['人工难度'].children[0].textContent, '—');
     const footer = e['detail-content'].children[2];
@@ -1065,20 +1083,20 @@ test('RD1 route list automatically renders persistent detail and safely renders 
   const nodes = descendants(elements['detail-content']);
   const metrics = elements['detail-content'].children[0];
   const values = Object.fromEntries(metrics.children.map(item => [item.children[0].textContent, item.children[1]]));
-  assert.deepEqual(Object.keys(values), ['Pickup Volume', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
+  assert.deepEqual(Object.keys(values), ['总单量', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
   assert.equal(elements['detail-title'].textContent, 'MOCK-001');
   assert.ok(elements['detail-summary'].textContent.includes(malicious));
   assert.equal(elements['detail-difficulty'].children[0].className, 'difficulty system-difficulty');
-  assert.equal(values['Pickup Volume'].textContent, '12,345'); assert.equal(values.PPH.textContent, '30.00');
+  assert.equal(values['总单量'].textContent, '12,345'); assert.equal(values.PPH.textContent, '30.00');
   assert.equal(values['首公里距离 (mi)'].textContent, '3.90');
   assert.equal(values['人工难度'].children[0].textContent, '—');
   assert.deepEqual(nodes.filter(node => node.tag === 'th').map(node => node.textContent),
-    ['ZIP', '领件量（日均）', '熟手 PPH', 'ZIP 难度']);
+    ['ZIP', '总单量', '熟手 PPH', 'ZIP 难度']);
   assert.equal(nodes.filter((node) => node.tag === 'th').length, 4);
   assert.ok(elements['detail-summary'].textContent.includes(malicious)); assert.ok(nodes.every((node) => node.tag !== 'img'));
   for (const text of ['23.45', '00123']) assert.ok(nodes.some((node) => node.textContent === text), text);
   const rows = nodes.filter((node) => node.tag === 'tbody')[0].children;
-  assert.deepEqual(rows.map(row => row.children[1].children.at(-1)?.textContent ?? row.children[1].textContent), ['1,200', '12.35', '—']);
+  assert.deepEqual(rows.map(row => row.children[1].children.at(-1)?.textContent ?? row.children[1].textContent), ['1,200', '12', '—']);
   assert.ok(nodes.every(node => !['派送异常率', 'DNR 率', '安全等级'].includes(node.textContent)));
   assert.equal(rows[1].children[3].textContent, '—'); assert.equal(rows[1].children[3].children.length, 0);
   assert.equal(rows[0].children[3].children[0].className, 'difficulty system-difficulty');
@@ -1123,7 +1141,7 @@ test('RD1b ZIP sorting puts invalid values last and preserves frozen input when 
     [4, 2, 9, 10, 0, 6, 1, 3, 5, 7, 8].map((index) => index.toFixed(2)));
   assert.deepEqual(detail, original);
   assert.equal(detail.zips, zips);
-  assert.equal(nodes.find((node) => node.tag === 'caption').textContent, '按日均领件量降序、同值 ZIP 升序显示的 ZIP 画像');
+  assert.equal(nodes.find((node) => node.tag === 'caption').textContent, '按总单量降序、同值 ZIP 升序显示的 ZIP 画像');
 });
 
 test('RD1 panel handles missing detail, sanitized errors, clearing and stale responses', async (t) => {

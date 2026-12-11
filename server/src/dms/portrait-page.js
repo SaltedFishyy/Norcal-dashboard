@@ -1,3 +1,4 @@
+import { normalizeListPage } from '../transform/list-page.js';
 import { ensureChineseDms, DmsLanguageError } from './language-switch.js';
 export { checkDmsLanguage, DmsLanguageError, dmsLanguageNotice } from './language-switch.js';
 
@@ -164,7 +165,7 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
       page.getByRole('button', { name: /查\s*询/ }).click(),
     ]));
     if (globalStationMode && response.status() !== 200) throw new CaptureError();
-    const body = await guarded(() => response.json());
+    const body = normalizeListPage(await guarded(() => response.json()));
     if (failure) throw failure;
     listLoaded = true;
     let nextPage;
@@ -196,7 +197,7 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
         if (globalStationMode && (reply.status() !== 200 || Object.hasOwn(query || {}, 'transitStationCodeList'))) throw new CaptureError();
         if (JSON.stringify(query?.transitStationCodeList) !== JSON.stringify(initialFilter)
           || query.pageSize !== pageSize || query.pageNum !== previous + 1) throw new CaptureError();
-        const nextBody = await guarded(() => reply.json());
+        const nextBody = normalizeListPage(await guarded(() => reply.json()));
         if (nextBody?.data?.current !== previous + 1 || nextBody.data.size !== pageSize) throw new CaptureError();
         return nextBody;
       });
@@ -217,7 +218,7 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
       const query = reply.request().postDataJSON();
       if (globalStationMode && (reply.status() !== 200 || Object.hasOwn(query || {}, 'transitStationCodeList') || query.pageNum !== 1)) throw new CaptureError();
       if (JSON.stringify(query?.transitStationCodeList) !== JSON.stringify(initialFilter) || query.pageSize !== pageSize) throw new CaptureError();
-      const value = await guarded(() => reply.json());
+      const value = normalizeListPage(await guarded(() => reply.json()));
       if (!Array.isArray(value?.data?.records)) throw new CaptureError();
       return value;
     });
