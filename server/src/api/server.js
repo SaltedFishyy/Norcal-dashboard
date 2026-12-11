@@ -1,3 +1,4 @@
+import { buildVolumeIndex, zipVolume, routeVolume } from '../zip-volume/index.js';
 import { pacificToday, snapshotCalendar } from './date-view.js';
 import http from 'node:http';
 import { StationNotFoundError, SnapshotNotFoundError } from '../store/route-profiles-file.js';
@@ -6,7 +7,7 @@ import { DataSourceUnavailableError } from '../store/data-source.js';
 import { createJsonDataSource } from '../store/data-source.js';
 import { readDistricts, DistrictNotFoundError } from '../store/districts-file.js';
 import { readBoundaries } from '../store/boundaries-file.js';
-import { buildRouteMap, buildDistrictMap, lookupZip } from '../route-map/route-map.js';
+import { buildRouteMap, buildDistrictMap, lookupZip, detailFor } from '../route-map/route-map.js';
 import { createRequestHandler } from './app.js';
 import { fileURLToPath } from 'node:url';
 import { createStaticReader } from './static-files.js';
@@ -29,6 +30,11 @@ export function createApiServer({ runtimeDir, webDir = defaultWebDir, geoDir = d
     if (dataSource.source !== 'db') return null;
     try { return buildPriceIndex(await dataSource.readCurrentFirstPrices()); }
     catch { return null; } // Isolate quotation failures from DMS reads; never expose driver errors.
+  };
+  const readVolumeIndex = async day => {
+    if (day !== undefined || dataSource.source !== 'db') return null;
+    try { return buildVolumeIndex(await dataSource.readZipDailyVolumes(), { today: pacificToday(now) }); }
+    catch { return null; }
   };
   const sourceFor = day => {
     if (day === undefined) return dataSource;
@@ -90,7 +96,14 @@ export function createApiServer({ runtimeDir, webDir = defaultWebDir, geoDir = d
     getSnapshot: async (station, day) => {
       const snapshot = await sourceFor(day).getStationSnapshot(station);
       const priceIndex = await readPriceIndex();
-      return { ...snapshot, rows: snapshot.rows.map(row => ({ ...row, ...routePriceSummary(priceIndex, row) })) };
+      const volumeIndex = await readVolumeIndex(day);
+      let details = null;
+      if (day === undefined) {
+        try { details = await dataSource.readRouteDetailsForMap(); }
+        catch { /* Route details are optional for the profiles list. */ }
+      }
+      return { ...snapshot, rows: snapshot.rows.map(row => ({ ...row, ...routePriceSummary(priceIndex, row),
+        ...routeVolume(volumeIndex, station, row.postal_codes ?? [], detailFor(details, row, station)?.zips ?? [], row.pickup_volume) })) };
     }, log,
     getRouteHistory: async (routeId, days) => {
       const today = pacificToday(now);
@@ -109,13 +122,18 @@ export function createApiServer({ runtimeDir, webDir = defaultWebDir, geoDir = d
       catch { throw new DataSourceUnavailableError(); }
       return buildRouteQuotation({ ...owner, ...quotation });
     },
-    getRouteDetail: (routeId, day) => sourceFor(day).getRouteDetail(routeId),
+    getRouteDetail: async (routeId, day) => {
+      const detail = await sourceFor(day).getRouteDetail(routeId);
+      const index = await readVolumeIndex(day);
+      return { ...detail, ...routeVolume(index, detail.station, detail.zips.map(zip => zip.postal_code), detail.zips, null),
+        zips: detail.zips.map(zip => ({ ...zip, ...zipVolume(index, detail.station, zip.postal_code, zip.pickup_volume_daily) })) };
+    },
     getRouteMap: async (station, day) => {
       const source = sourceFor(day);
       const profiles = await source.readRouteProfiles();
       if (!Object.hasOwn(profiles.stations, station)) throw new StationNotFoundError();
       const boundaries = await readBoundaries({ geoDir });
-      return buildRouteMap({ profiles, station, boundaries, priceIndex: await readPriceIndex(), details: await source.readRouteDetailsForMap() });
+      return buildRouteMap({ profiles, station, boundaries, priceIndex: await readPriceIndex(), volumeIndex: await readVolumeIndex(day), details: await source.readRouteDetailsForMap() });
     },
     getMapStations: async day => {
       const districts = await readDistricts({ districtsPath, profiles: await sourceFor(day).readRouteProfiles() });
@@ -128,12 +146,12 @@ export function createApiServer({ runtimeDir, webDir = defaultWebDir, geoDir = d
       const districts = await readDistricts({ districtsPath, profiles });
       if (!districts.some(item => item.id === district)) throw new DistrictNotFoundError();
       return buildDistrictMap({ profiles, districts, district, boundaries: await readBoundaries({ geoDir }),
-        priceIndex: await readPriceIndex(), details: await source.readRouteDetailsForMap() });
+        priceIndex: await readPriceIndex(), volumeIndex: await readVolumeIndex(day), details: await source.readRouteDetailsForMap() });
     },
     getZip: async (postalCode, day) => {
       const source = sourceFor(day);
       return lookupZip({ profiles: await source.readRouteProfiles(),
-        boundaries: await readBoundaries({ geoDir }), postalCode, priceIndex: await readPriceIndex(), details: await source.readRouteDetailsForMap() });
+        boundaries: await readBoundaries({ geoDir }), postalCode, priceIndex: await readPriceIndex(), volumeIndex: await readVolumeIndex(day), details: await source.readRouteDetailsForMap() });
     },
     getStaticFile: createStaticReader(webDir, leafletDir, protomapsDir),
     getBasemap: name => readBasemap({ basemapDir, name }),

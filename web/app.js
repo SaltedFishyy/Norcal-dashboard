@@ -1,6 +1,6 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { difficultyColor, difficultyLevel } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, formatPriceRange, pageState, profileText, sortRows, dspOptions } from './format.js';
+import { formatValue, formatNumber, formatUpdated, formatPriceRange, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume } from './format.js';
 import { routeColor } from './route-colors.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
@@ -156,7 +156,7 @@ function render(result, data) {
   renderedData = data;
   if (result.state !== 'success') return;
   const fragment = document.createDocumentFragment();
-  const maxVolume = Math.max(0, ...visibleRows.map(row => Number.isFinite(row.pickup_volume) ? row.pickup_volume : 0));
+  const maxVolume = Math.max(0, ...visibleRows.map(row => Number.isFinite(routeVolume(row)) ? routeVolume(row) : 0));
   for (const row of sortRows(visibleRows, sort)) {
     const id = String(row.route_id), color = routeColor(row.route_id);
     const button = node('button', undefined, 'profile-route'); button.type = 'button';
@@ -167,14 +167,14 @@ function render(result, data) {
     if (row.quoted_zip_count > 0) owner.push(formatPriceRange(row.current_first_0_1lb_price_min, row.current_first_0_1lb_price_max));
     info.append(node('strong', formatValue(row.route_name), 'profile-route-title'), node('small', owner.join(' · '), 'profile-route-owner'));
     const values = node('span', undefined, 'profile-route-values');
-    for (const [value, label, className] of [[formatNumber(row.pph, 2, 2), 'PPH', 'profile-route-pph'], [formatNumber(row.pickup_volume, 0, 0), '件', 'profile-route-pickup']]) {
-      const metric = node('span', value, className); metric.append(node('small', label)); values.append(metric);
+    for (const [value, label, className] of [[formatNumber(row.pph, 2, 2), 'PPH', 'profile-route-pph'], [formatNumber(routeVolume(row), 0, 0), '件', 'profile-route-pickup']]) {
+      const metric = node('span', value, className); if (className === 'profile-route-pickup') decorateVolume(metric, routeVolume(row), row.total_volume_source, row.total_volume_report_date); metric.append(node('small', label)); values.append(metric);
     }
     const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', 'profile-route-difficulty');
     badge.style.backgroundColor = difficultyColor(level); badge.style.color = ['B', 'D', null].includes(level) ? '#0f172a' : '#ffffff';
     badge.title = formatValue(row.route_difficulty);
     const bar = node('span', undefined, 'profile-route-volume'); bar.setAttribute('aria-hidden', 'true');
-    bar.style.width = `${maxVolume > 0 && Number.isFinite(row.pickup_volume) ? Math.max(0, row.pickup_volume) / maxVolume * 100 : 0}%`;
+    bar.style.width = `${maxVolume > 0 && Number.isFinite(routeVolume(row)) ? Math.max(0, routeVolume(row)) / maxVolume * 100 : 0}%`;
     bar.style.backgroundColor = color;
     button.append(swatch, info, values, badge, bar);
     if (id === highlightedRoute) button.className += ' zip-target-row';

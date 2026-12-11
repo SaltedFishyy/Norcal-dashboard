@@ -21,6 +21,7 @@
     "db:parity": "node --env-file-if-exists=.env server/bin/db-parity.js",
     "quotes:lark-check": "node --env-file-if-exists=.env server/bin/quotes-lark-check.js",
     "quotes:sync-lark": "node --env-file-if-exists=.env server/bin/quotes-sync-lark.js",
+    "zip-volume:sync": "node --env-file-if-exists=.env server/bin/zip-volume-sync.js",
     "test": "node --env-file-if-exists=.env --test server/test/"
   },
   "dependencies": {

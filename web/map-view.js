@@ -3,7 +3,7 @@ export { BASEMAP_FLAVOR, SERVICE_BOUNDS, serviceTile, basemaps } from './basemap
 import { palette } from './route-colors.js';
 import { difficultyColor } from './difficulty.js';
 import { PRICE_COLORS, priceCents, priceLegend } from './price-scale.js';
-import { formatPrice, formatNumber } from './format.js';
+import { formatPrice, formatNumber, zipVolume, decorateVolume } from './format.js';
 import { modeColor, dspColorKey, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, scaleFill } from './map-state.js';
 import { mapText as t } from './map-text.js';
 
@@ -28,7 +28,7 @@ export function zipDetails(doc, properties, selection = clearSelection(), colorM
   const swatch = doc.createElement('span'); swatch.className = 'map-swatch map-tooltip-swatch';
   swatch.style.backgroundColor = color ?? modeColor(properties, colorMode, undefined, undefined, selection);
   swatch.setAttribute('aria-hidden', 'true');
-  const pickup = formatNumber(properties.pickup_volume_daily, 0);
+  const pickup = formatNumber(zipVolume(properties), 0);
   for (const [label, value] of [[t.zipLabel, properties.postal_code], [t.route, properties.route_name], [t.dsp, properties.dsp_name], [t.pickupDaily, pickup === '—' ? pickup : `${pickup} ${t.pieceUnit}`], [t.firstPrice, formatPrice(properties.current_first_0_1lb_price)]]) {
     const entry = doc.createElement('div'), dt = doc.createElement('dt'), dd = doc.createElement('dd');
     dt.textContent = label; dd.textContent = value ?? '—';

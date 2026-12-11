@@ -1,5 +1,5 @@
 import { difficultyColor, difficultyLevel } from './difficulty.js';
-import { formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange } from './format.js';
+import { formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume } from './format.js';
 import { openPriceDetail } from './price-detail.js';
 import { modeColor, dspColorKey, filteredRoutes, classifyQuery, clearSelection } from './map-state.js';
 import { routeDifficultyText, mapText as t } from './map-text.js';
@@ -21,6 +21,12 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
     return node;
   };
   const entry = (label, value) => { const node = text('div', ''); node.append(text('dt', label), text('dd', formatValue(value))); return node; };
+  const volumeEntry = (label, row, zip = false) => {
+    const value = zip ? zipVolume(row) : routeVolume(row);
+    const node = entry(label, formatNumber(value, 0));
+    decorateVolume(node.children[1], value, zip ? row.zip_volume_source : row.total_volume_source, zip ? row.zip_volume_report_date : row.total_volume_report_date, zip);
+    return node;
+  };
   const difficultyEntry = (label, value) => {
     const node = entry(label, routeDifficultyText(value));
     if (difficultyLevel(value)) { node.children[1].className = 'difficulty system-difficulty'; node.children[1].style.backgroundColor = difficultyColor(difficultyLevel(value)); node.children[1].style.color = '#ffffff'; }
@@ -80,13 +86,15 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       button.setAttribute('aria-pressed', String(selection.route !== null && selection.route.route_id === route.route_id));
       const swatch = text('span', '', 'map-swatch'); swatch.style.backgroundColor = modeColor(route, colorMode, routeColors, groupColors);
       const name = query && !focusStation ? route.station + ' · ' + route.route_name : route.route_name;
-      const owner = formatValue(route.dsp_name), pph = formatNumber(route.pph, 2, 2), volume = formatNumber(route.pickup_volume, 0);
+      const owner = formatValue(route.dsp_name), pph = formatNumber(route.pph, 2, 2), volume = formatNumber(routeVolume(route), 0);
       const info = text('span', '', 'map-route-info');
       info.append(text('span', name, 'map-route-title'), text('span', owner + ' · ' + route.zip_count + ' ZIP', 'map-route-owner'));
       const metrics = text('span', '', 'map-route-values');
       const pphLine = text('span', '', 'map-route-metric'), volumeLine = text('span', '', 'map-route-metric');
       pphLine.append(text('span', pph, 'map-route-pph'), text('small', t.pph));
-      volumeLine.append(text('span', volume, 'map-route-pickup'), text('small', t.pieceUnit));
+      const volumeValue = text('span', volume, 'map-route-pickup');
+      decorateVolume(volumeValue, routeVolume(route), route.total_volume_source, route.total_volume_report_date);
+      volumeLine.append(volumeValue, text('small', t.pieceUnit));
       metrics.append(pphLine, volumeLine);
       const level = difficultyLevel(route.route_difficulty);
       const badge = text('span', level || '—', 'map-route-difficulty');
@@ -119,7 +127,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       const metrics = text('dl', '', 'map-summary-metrics');
       const count = entry(t.zipCount, formatNumber(route.zip_count, 0));
       count.append(text('small', t.mapped(formatValue(route.mapped_count))));
-      metrics.append(count, entry(t.pickupVolume, formatNumber(route.pickup_volume, 0)), entry(t.pph, formatNumber(route.pph, 2, 2)), difficultyEntry(t.routeDifficulty, route.route_difficulty));
+      metrics.append(count, volumeEntry(t.pickupVolume, route), entry(t.pph, formatNumber(route.pph, 2, 2)), difficultyEntry(t.routeDifficulty, route.route_difficulty));
       element('summary').append(name, owner, metrics);
       metrics.append(entry(t.firstPrice, formatPriceRange(route.current_first_0_1lb_price_min, route.current_first_0_1lb_price_max)));
       if (route.quoted_zip_count > 0) {
@@ -142,7 +150,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       heading.append(text('strong', formatValue(zip.postal_code), 'map-zip-number'), text('span', t.statuses[zip.status], 'map-badge'));
       if (zip.status === 'covered_no_boundary') heading.append(text('span', t.statuses.no_boundary, 'map-badge'));
       const metrics = text('dl', '', 'map-zip-metrics');
-      metrics.append(entry(t.experiencedPph, formatNumber(zip.experienced_pph, 2, 2)), entry(t.pickupDaily, formatNumber(zip.pickup_volume_daily, 0)), entry(t.dsp, zip.dsp_name), difficultyEntry(t.zipDifficulty, zip.zip_difficulty));
+      metrics.append(entry(t.experiencedPph, formatNumber(zip.experienced_pph, 2, 2)), volumeEntry(t.pickupDaily, zip, true), entry(t.dsp, zip.dsp_name), difficultyEntry(t.zipDifficulty, zip.zip_difficulty));
       const info = text('dl', '', 'map-zip-info');
       if (zip.status !== 'multi_station') metrics.append(entry(t.firstPrice, formatPrice(zip.current_first_0_1lb_price)));
       info.append(entry(t.station, zip.station));

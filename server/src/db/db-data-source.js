@@ -65,6 +65,9 @@ export function createDbDataSource({ env = process.env, schema = 'nc' } = {}) {
       return { rows, firstSeen: metadata.first_seen, lastSeen: metadata.last_seen,
         latestDay: metadata.latest_day, formerNames: metadata.former_names };
     }),
+    readZipDailyVolumes: () => read(async client => (await client.query(
+      'SELECT report_date::text AS report_date, station_code, postal_code, total_pieces FROM v_zip_daily_volume_latest')).rows
+      .map(row => ({ ...row, total_pieces: Number(row.total_pieces) }))),
     readCurrentFirstPrices: () => read(async client => (await client.query(
       'SELECT route_id,postal_code,price FROM v_route_quotation_first_0_1lb')).rows.map(row => ({
       route_id: Number(row.route_id), postal_code: row.postal_code, price: row.price == null ? null : Number(row.price) }))),

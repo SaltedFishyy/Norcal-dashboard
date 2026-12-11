@@ -99,7 +99,7 @@ test('legacy snapshot without postal_codes still works through reader and real H
   const server = await startApiServer({ port: 0, runtimeDir, log: () => {} });
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/route-profiles?station=SFO01`);
-  assert.equal(response.status, 200); assert.deepEqual((await response.json()).rows, old.rows.map(row => ({ ...row, ...routePriceSummary(null, row) })));
+  assert.equal(response.status, 200); assert.deepEqual((await response.json()).rows, old.rows.map(row => ({ ...row, ...routePriceSummary(null, row), total_volume: null, total_volume_source: null, total_volume_report_date: null })));
 });
 
 test('whole-file reader reuses schema validation and error types', async () => {

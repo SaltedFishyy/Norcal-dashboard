@@ -127,7 +127,7 @@ test('MVR-T10 legacy sendJson and Worker API/static responses stay uncompressed'
   assert.equal(response.headers['content-encoding'], undefined);
   assert.equal(response.body.toString(), JSON.stringify(large));
   const snapshot = { fetched_at: large.text, source_as_of: null, total: 0, rows: [] };
-  const worker = createWorkerServer({ dataSource: { source: 'json', getStationSnapshot: async () => snapshot },
+  const worker = createWorkerServer({ dataSource: { source: 'json', getStationSnapshot: async () => snapshot, readRouteDetailsForMap: async () => ({ status: 'none', routes: {} }) },
     runtimeDir: '.', repoRoot: '.' });
   const workerUrl = await listen(t, worker);
   for (const pathname of ['/api/route-profiles?station=MOCK', '/map.js']) {

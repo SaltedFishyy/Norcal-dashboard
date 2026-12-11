@@ -45,6 +45,12 @@ export function createLarkClient({ apiBase, appId, appSecret, fetchImpl = fetch,
     }
   }
   return { getTenantToken,
+    async getWikiNode(token) {
+      const body = await authorized('wiki_node', `/wiki/v2/spaces/get_node?token=${encodeURIComponent(token)}&obj_type=wiki`);
+      const node = body.data?.node;
+      if (!node || typeof node.obj_token !== 'string') throw new LarkError('wiki_node', 'unexpected');
+      return { objToken: node.obj_token, objType: node.obj_type, title: node.title };
+    },
     async querySheets(spreadsheetToken) {
       const body = await authorized('sheet_query', `/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets/query`);
       if (!Array.isArray(body.data?.sheets)) throw new LarkError('sheet_query', 'unexpected');

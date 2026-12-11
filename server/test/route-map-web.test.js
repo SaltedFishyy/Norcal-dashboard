@@ -182,7 +182,7 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['map-route-items'] = elements['map-routes'];
   elements['map-coverage-panel'].hidden = true;
-  const doc = { querySelectorAll: () => [], listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getElementById: id => elements[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const doc = { querySelectorAll: () => [], listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getElementById: id => elements[id], createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }), createElementNS: (_, tag) => new Element(tag) };
   elements['route-map'].getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
   elements['route-map'].querySelectorAll = () => [];
   doc.body = new Element('body');
@@ -534,7 +534,7 @@ test('web sources contain no external resource URLs or HTML injection and map us
 test('RM2 search, list selection, summary, clearing, Fit Station and basemap setup', async () => {
   const { elements: e, page, map, groups, replies, reply, doc, controls, baselayers } = await fixture();
   const data = payload();
-  Object.assign(data.routes[0], { dsp_name: 'Mock DSP', pickup_volume: 12345, pph: 12.345 });
+  Object.assign(data.routes[0], { dsp_name: 'Mock DSP', total_volume: 12345, pickup_volume: 12345, pph: 12.345 });
   replies.push(reply(200, { stations: ['MOCKA'] }), reply(200, data)); await page.start();
   assert.equal(e['map-missing-details'].open, false);
   assert.equal(map.options.minZoom, 3); assert.equal(map.options.maxZoom, 16);
@@ -567,7 +567,7 @@ test('RM2 search, list selection, summary, clearing, Fit Station and basemap set
   assert.equal(summary[1].textContent, '站点 MOCKA · DSP Mock DSP');
   const values = Object.fromEntries(summary[2].children.map(row => row.children.slice(0, 2).map(node => node.textContent)));
   assert.equal(values['ZIP 数'], '2'); assert.equal(summary[2].children[0].children[2].textContent, '已上图 2');
-  assert.equal(values['Pickup Volume'], '12,345'); assert.equal(values.PPH, '12.35');
+  assert.equal(values['总单量'], '12,345'); assert.equal(values.PPH, '12.35');
   assert.match(summary[3].textContent, /^数据更新时间 /);
   assert.equal(e['map-zip-panel'].hidden, true);
   controls[0].children[0].listeners.click(); assert.equal(map.fits.length, 3);
@@ -838,13 +838,13 @@ test('RM6 compact ZIP fields, badges, safe four-row tooltips and shared clear bu
   for (const mode of [0, 1, 2, 3]) {
     controls[1].children[mode].listeners.click();
     const tooltip = groups[0].layers[0].tooltip;
-    assert.deepEqual(tooltip.children.map(row => row.children.map(n => n.textContent)), [['ZIP', '00002'], ['线路', 'Mock-A'], ['DSP', '<Mock DSP>'], ['领件量（日均）', '1,234 件'], ['首票价格', '—']]);
+    assert.deepEqual(tooltip.children.map(row => row.children.map(n => n.textContent)), [['ZIP', '00002'], ['线路', 'Mock-A'], ['DSP', '<Mock DSP>'], ['总单量', '1,234 件'], ['首票价格', '—']]);
   }
   groups[0].layers[0].listeners.click({});
   assert.equal(e['map-clear'].parentNode, e['map-zip-heading']);
   const nodes = e['map-selection'].children;
   assert.equal(nodes[0].children[0].textContent, '00002');
-  assert.deepEqual(nodes[1].children.map(row => row.children.map(n => n.textContent)), [['熟手 PPH', '0.00'], ['领件量（日均）', '1,234'], ['DSP', '<Mock DSP>'], ['ZIP 难度', 'A级 难'], ['首票价格', '—']]);
+  assert.deepEqual(nodes[1].children.map(row => row.children.map(n => n.textContent)), [['熟手 PPH', '0.00'], ['总单量', '1,234'], ['DSP', '<Mock DSP>'], ['ZIP 难度', 'A级 难'], ['首票价格', '—']]);
   assert.deepEqual(nodes[2].children.map(row => row.children.map(n => n.textContent)), [['站点', 'MOCKA']]);
   assert.equal(nodes[1].children[3].children[1].style.backgroundColor, '#dc2626');
   assert.doesNotMatch(allText(e['map-selection']), /地图已定位|DMS 无数据|该 ZIP 不在线路详情/);
@@ -1946,7 +1946,7 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
   const levels = ['S级 极难', 'A级 难', 'B级 中', 'C级 易', 'D级 极易', 'invalid'];
   data.routes = levels.map((level, i) => ({ ...data.routes[0], route_id: i + 1, route_name: 'Route-' + i,
     dsp_name: i === 5 ? null : 'S-AAA', route_difficulty: level, zip_count: 3,
-    pph: i === 5 ? null : 12.5, pickup_volume: i === 5 ? null : 12345 }));
+    pph: i === 5 ? null : 12.5, total_volume: i === 5 ? null : 12345, pickup_volume: i === 5 ? null : 12345 }));
   panel.render(data, { focusStation: data.routes[0].station });
   const luminance = hex => {
     const rgb = hex.slice(1).match(/../g).map(v => parseInt(v, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
@@ -1965,7 +1965,7 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
       assert.equal(row.children[0].style.backgroundColor, modeColor(data.routes[i], mode));
       assert.equal(row.children[1].children[1].textContent, (i === 5 ? '—' : 'S-AAA') + ' · 3 ZIP');
       assert.equal(allText(row.children[2]).replaceAll(' ', ''), i === 5 ? '—PPH—件' : '12.50PPH12,345件');
-      assert.match(row.attributes['aria-label'], /DSP .*PPH .*领件量 .*线路难度/);
+      assert.match(row.attributes['aria-label'], /DSP .*PPH .*总单量 .*线路难度/);
     }
   }
 });
@@ -2046,7 +2046,7 @@ test('ML-T3 floating panels use compact typography without changing difficulty b
 
 
 test('ML-T4 ZIP daily pickup formats integers, zero and missing values', () => {
-  const doc = { createElement: tag => new Element(tag) };
+  const doc = { createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }) };
   for (const [value, expected] of [[1234.4, '1,234'], [0, '0'], [null, null], [undefined, null], [NaN, null]]) {
     const rows = zipDetails(doc, { pickup_volume_daily: value }).children;
     assert.equal(rows.length, 5);
@@ -2104,7 +2104,7 @@ test('MVR-T9 station changes reuse polygon identity and defer tooltip content', 
     assert.equal(requests.length, count);
     assert.equal(layer.tooltipCalls || 0, 0);
   }
-  assert.match(allText(layer.tooltip), /\u9886\u4ef6\u91cf\uff08\u65e5\u5747\uff09/);
+  assert.match(allText(layer.tooltip), /\u603b\u5355\u91cf/);
   replies.push(reply(200, payload()));
   await e['map-retry'].listeners.click();
   assert.equal(requests.length, count + 1);

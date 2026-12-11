@@ -86,3 +86,7 @@ import './date-view-api.test.js';
 import './date-view-web.test.js';
 import './basemap-rules.test.js';
 import './stations-batch-helpers.test.js';
+import './zip-volume.test.js';
+import './zip-volume-job.test.js';
+import './zip-volume-index.test.js';
+import './zip-volume-web.test.js';

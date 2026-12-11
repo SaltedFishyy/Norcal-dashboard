@@ -2,7 +2,7 @@ import { apiUrl, formatViewDate, pacificToday } from './date-view.js';
 import { routeColor } from './route-colors.js';
 import { openPriceDetail } from './price-detail.js';
 import { difficultyColor, difficultyLevel } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t } from './format.js';
+import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume } from './format.js';
 
 let sequence = 0;
 const historyViews = new WeakMap();
@@ -10,7 +10,7 @@ const visibleCharts = new Set();
 const hideChartTips = () => { for (const hide of visibleCharts) hide(); };
 const codes = new Set(['invalid_route_id', 'route_detail_invalid', 'internal_error', 'not_found', 'method_not_allowed']);
 const columns = [
-  ['ZIP', 'postal_code'], [t.pickupDaily, 'pickup_volume_daily', 'pickup'],
+  ['ZIP', 'postal_code'], [t.pickupDaily, 'zip_volume', 'pickup'],
   [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
 ];
 const element = (tag, text, className) => {
@@ -51,10 +51,14 @@ function metricCards(row, options) {
       } else value.textContent = '—';
       if (options.date) card.append(element('small', t.currentQuote, 'detail-note'));
     } else if (key === 'manual') value.append(difficulty(row.route_difficulty_manual, true));
-    else value.textContent = formatNumber(row[key], digits, digits);
+    else {
+      const number = key === 'pickup_volume' ? routeVolume(row) : row[key];
+      value.textContent = formatNumber(number, digits, digits);
+      if (key === 'pickup_volume') decorateVolume(value, number, row.total_volume_source, row.total_volume_report_date);
+    }
     if (key === 'pickup_volume' || key === 'pph') {
       card.className += ' pl-metric-key';
-      const trend = element('small', '', 'rh-trend'); trend.hidden = true; card.append(trend); trends.set(key, trend);
+      const trend = element('small', '', 'rh-trend'); if (key === 'pickup_volume') trend.title = '来自 DMS 领件量历史'; trend.hidden = true; card.append(trend); trends.set(key, trend);
     }
     cards.append(card);
   }
@@ -80,9 +84,9 @@ function renderDetail(content, data, highlightZip) {
     th.setAttribute('scope', 'col'); header.append(th);
   }
   head.append(header);
-  const maximum = Math.max(0, ...data.zips.map(zip => Number.isFinite(zip.pickup_volume_daily) ? zip.pickup_volume_daily : 0));
+  const maximum = Math.max(0, ...data.zips.map(zip => Number.isFinite(zipVolume(zip)) ? zipVolume(zip) : 0));
   const sortedZips = [...data.zips].sort((a, b) => {
-    const av = a.pickup_volume_daily, bv = b.pickup_volume_daily;
+    const av = zipVolume(a), bv = zipVolume(b);
     if (Number.isFinite(av) !== Number.isFinite(bv)) return Number.isFinite(av) ? -1 : 1;
     if (Number.isFinite(av) && av !== bv) return bv - av;
     const aValid = typeof a.postal_code === 'string' && a.postal_code !== '';
@@ -101,13 +105,15 @@ function renderDetail(content, data, highlightZip) {
         if (zip[field] === null || zip[field] === undefined || zip[field] === '') td.textContent = '—';
         else td.append(difficulty(zip[field]));
       } else {
-        td.textContent = kind === 'pickup' ? formatNumber(zip[field], 2, 0) : kind === 'number' ? formatNumber(zip[field], 2, 2) : formatValue(zip[field]);
+        const number = kind === 'pickup' ? zipVolume(zip) : zip[field];
+        td.textContent = kind === 'pickup' ? formatNumber(number, 0, 0) : kind === 'number' ? formatNumber(zip[field], 2, 2) : formatValue(zip[field]);
         if (kind === 'number' || kind === 'pickup') td.className = 'numeric';
-        if (kind === 'pickup' && Number.isFinite(zip[field])) {
+        if (kind === 'pickup' && Number.isFinite(number)) {
           const track = element('span', undefined, 'pl-zip-bar-track'), bar = element('span', undefined, 'pl-zip-bar');
-          bar.style.width = `${maximum > 0 ? zip[field] / maximum * 100 : 0}%`;
+          bar.style.width = `${maximum > 0 ? number / maximum * 100 : 0}%`;
           track.setAttribute('aria-hidden', 'true'); track.append(bar);
-          td.replaceChildren(track, element('span', td.textContent));
+          const value = element('span', td.textContent); decorateVolume(value, number, zip.zip_volume_source, zip.zip_volume_report_date, true);
+          td.replaceChildren(track, value);
         }
       }
       tr.append(td);
@@ -115,7 +121,8 @@ function renderDetail(content, data, highlightZip) {
     body.append(tr);
   }
   table.append(head, body); scroll.append(table);
-  content.replaceChildren(scroll);
+  const reportDate = data.total_volume_report_date || data.zips.find(zip => zip.zip_volume_report_date)?.zip_volume_report_date;
+  content.replaceChildren(element('p', reportDate ? `总单量：日报 ${reportDate}` : '总单量：DMS 领件量', 'detail-note'), scroll);
   target?.scrollIntoView({ block: 'center' });
   return { highlightFound: Boolean(target) };
 }
@@ -383,7 +390,7 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends)
       return;
     }
     const charts = element('div', undefined, 'pl-trend-charts');
-    for (const [key, label] of [['pickup_volume', t.volume], ['pph', t.pph]]) {
+    for (const [key, label] of [['pickup_volume', '领件量'], ['pph', t.pph]]) {
       const chart = element('section');
       chart.append(element('h4', label), sparkline(data.points, key, 30, end, data.changes ?? [], label)); charts.append(chart);
       const trend = trends.get(key); trend.textContent = trendText(summarizeMetric(data.points, key).trend); trend.hidden = false;
