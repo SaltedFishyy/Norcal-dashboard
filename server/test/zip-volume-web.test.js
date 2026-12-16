@@ -31,7 +31,8 @@ test('ZV-T4 current labels and historical label', async () => {
   assert.equal(profileText.volume, '总单量'); assert.equal(profileText.pickupDaily, '总单量');
   assert.equal(mapText.pickupVolume, '总单量'); assert.equal(mapText.pickupDaily, '总单量');
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="sort-pickup_volume"[^>]*>总单量/);
+  assert.match(html, /<option value="pickup_volume:desc">总单量 多→少<\/option>/);
+  assert.match(html, /<option value="pickup_volume:asc">总单量 少→多<\/option>/);
   const detail = await readFile(new URL('../../web/route-detail.js', import.meta.url), 'utf8');
   assert.match(detail, /\['pickup_volume', '领件量'\]/);
 });

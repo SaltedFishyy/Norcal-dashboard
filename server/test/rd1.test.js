@@ -18,7 +18,7 @@ import { parseMaxRouteDetailRequests } from '../src/config.js';
 import { createRequestHandler } from '../src/api/app.js';
 import { startApiServer } from '../src/api/server.js';
 import { formatPercent, difficultyTone, formatUpdated } from '../../web/format.js';
-import { openRouteDetail, clearRouteDetail } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, zipShare } from '../../web/route-detail.js';
 
 // All fixtures and page doubles use synthetic data, never local session or runtime files.
 const contentBody = JSON.parse(await fs.readFile(new URL('./fixtures/route-detail-content.json', import.meta.url), 'utf8'));
@@ -1028,8 +1028,31 @@ function documentDouble(t) {
   return elements;
 }
 const descendants = (node) => [node, ...node.children.flatMap(descendants)];
-const zipBody = elements => elements['detail-content'].children[1].children[1].children[1];
+const zipBody = elements => elements['detail-content'].children[1].children[0].children[1];
+// PC-H replaces the two nested metric lists with one six-item list.
 const metricValues = elements => Object.fromEntries(elements['detail-content'].children[0].children.map(item => [item.children[0].textContent, item.children[1]]));
+test('PC ZIP share handles normal, missing, zero total and rounding', () => {
+  assert.equal(zipShare(25, 100), '25%');
+  assert.equal(zipShare(null, 100), '—');
+  assert.equal(zipShare(0, 0), '—');
+  assert.equal(zipShare(2, 3), '67%');
+});
+test('PC ZIP heading keeps its accessible name and one source after route reloads', async t => {
+  const e = documentDouble(t);
+  let reportDate = '2026-12-14';
+  globalThis.fetch = async url => ({ status: 200, json: async () => url.includes('route-history') ? { available: false } : { zips: [], total_volume_report_date: reportDate } });
+  for (const routeId of [1, 2, 2]) {
+    await openRouteDetail({ route_id: routeId });
+    const grid = e['detail-content'].children[1], heading = grid.children[0].children[0];
+    assert.deepEqual(grid.children.map(node => node.className), ['pl-zips', 'pl-overview-trend']);
+    assert.equal(heading.children[0].tag, 'h3');
+    assert.equal(heading.children[0].textContent, 'ZIP 画像表');
+    assert.equal(heading.children.length, 2);
+    assert.equal(heading.children[1].className, 'pc-source');
+    assert.equal(heading.children[1].textContent, reportDate ? `日报 ${reportDate}` : 'DMS 领件量');
+    reportDate = null;
+  }
+});
 test('PL heading, five metrics and footer retain profile values and detail ZIP count', async t => {
   const e = documentDouble(t), time = '2026-09-30T18:20:00Z', detailTime = '2026-10-01T20:10:00Z';
   const row = Object.freeze({ route_id: 900101, route_name: 'MOCK-001', station: 'MOCKA', dsp_name: 'Mock DSP',
@@ -1044,14 +1067,14 @@ test('PL heading, five metrics and footer retain profile values and detail ZIP c
     globalThis.fetch = async () => ({ status: 200, json: async () => ({ zip_count: count, fetched_at: detailTime, zips: [] }) });
     await openRouteDetail(row, undefined, time, { date: '2026-11-08' });
     assert.equal(e['detail-title'].textContent, row.route_name);
-    assert.equal(e['detail-summary'].textContent, 'MOCKA · Mock DSP · Route ID 900101 · ' + count + ' 个 ZIP · 11/08 的数据');
-    assert.equal(e['detail-difficulty'].children[0].textContent, row.route_difficulty);
+    assert.equal(e['detail-summary'].textContent, 'Mock DSP　Route ID 900101　' + count + ' 个 ZIP　11/08 的数据');
     const info = metricValues(e);
-    assert.deepEqual(Object.keys(info), ['总单量', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
+    assert.deepEqual(Object.keys(info), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级', '人工难度']);
     assert.equal(info['总单量'].textContent, '12,345'); assert.equal(info.PPH.textContent, '30.00');
-    assert.equal(info['首公里距离 (mi)'].textContent, '3.90'); assert.equal(info['首票价格'].textContent, '—');
+    assert.equal(info['首公里距离'].textContent, '3.90 mi'); assert.equal(info['首票价格'].textContent, '—'); assert.equal(info['难度级'].textContent, 'A');
+    assert.deepEqual(e['detail-content'].children[0].children.slice(0, 2).map(item => item.children[2].className), ['rh-trend', 'rh-trend']);
     assert.equal(info['人工难度'].children[0].textContent, '—');
-    const footer = e['detail-content'].children[2];
+    const footer = e['detail-content'].children[1].children[1].children[0].children.at(-1);
     assert.equal(footer.children[0].title, time); assert.equal(footer.children[1].title, detailTime);
     assert.equal(footer.children[0].textContent, '线路数据更新时间：' + formatUpdated(time));
     assert.equal(footer.children[1].textContent, 'ZIP 详情更新时间：' + formatUpdated(detailTime));
@@ -1075,31 +1098,29 @@ test('RD1 route list automatically renders persistent detail and safely renders 
   await import('../../web/app.js?rd1'); await new Promise((resolve) => setImmediate(resolve));
   const button = elements['profile-routes'].children[0];
   assert.equal(button.tag, 'button'); assert.equal(button.type, 'button');
-  assert.equal(button.children[1].children[0].textContent, 'MOCK-001');
+  assert.equal(button.children[0].children[0].textContent, 'MOCK-001');
   assert.equal(button.children[3].textContent, 'A');
   await button.listeners.click();
   assert.equal(elements['route-detail'].open, false);
   assert.deepEqual(requests, ['/api/districts', '/api/route-profiles?station=MOCKA', '/api/route-history?route_id=900101&days=30', '/api/route-details?route_id=900101']);
   const nodes = descendants(elements['detail-content']);
-  const metrics = elements['detail-content'].children[0];
-  const values = Object.fromEntries(metrics.children.map(item => [item.children[0].textContent, item.children[1]]));
-  assert.deepEqual(Object.keys(values), ['总单量', 'PPH', '首公里距离 (mi)', '首票价格', '人工难度']);
+  const values = metricValues(elements);
+  assert.deepEqual(Object.keys(values), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级', '人工难度']);
   assert.equal(elements['detail-title'].textContent, 'MOCK-001');
   assert.ok(elements['detail-summary'].textContent.includes(malicious));
-  assert.equal(elements['detail-difficulty'].children[0].className, 'difficulty system-difficulty');
   assert.equal(values['总单量'].textContent, '12,345'); assert.equal(values.PPH.textContent, '30.00');
-  assert.equal(values['首公里距离 (mi)'].textContent, '3.90');
+  assert.equal(values['首公里距离'].textContent, '3.90 mi');
   assert.equal(values['人工难度'].children[0].textContent, '—');
   assert.deepEqual(nodes.filter(node => node.tag === 'th').map(node => node.textContent),
-    ['ZIP', '总单量', '熟手 PPH', 'ZIP 难度']);
-  assert.equal(nodes.filter((node) => node.tag === 'th').length, 4);
+    ['ZIP', '总单量', '占比', '熟手 PPH', 'ZIP 难度']);
+  assert.equal(nodes.filter((node) => node.tag === 'th').length, 5);
   assert.ok(elements['detail-summary'].textContent.includes(malicious)); assert.ok(nodes.every((node) => node.tag !== 'img'));
   for (const text of ['23.45', '00123']) assert.ok(nodes.some((node) => node.textContent === text), text);
   const rows = nodes.filter((node) => node.tag === 'tbody')[0].children;
-  assert.deepEqual(rows.map(row => row.children[1].children.at(-1)?.textContent ?? row.children[1].textContent), ['1,200', '12', '—']);
+  assert.deepEqual(rows.map(row => row.children[1].children[0]?.textContent ?? row.children[1].textContent), ['1,200', '12', '—']);
   assert.ok(nodes.every(node => !['派送异常率', 'DNR 率', '安全等级'].includes(node.textContent)));
-  assert.equal(rows[1].children[3].textContent, '—'); assert.equal(rows[1].children[3].children.length, 0);
-  assert.equal(rows[0].children[3].children[0].className, 'difficulty system-difficulty');
+  assert.equal(rows[1].children[4].children[0].textContent, '—');
+  assert.match(rows[0].children[4].children[0].className, /pc-grade/);
   assert.ok(!nodes.some((node) => node.textContent === 'postal_code_tag'));
   assert.equal(button.attributes['aria-pressed'], 'true');
   assert.equal(requests.length, 4);
@@ -1117,9 +1138,10 @@ test('PL ZIP table sorts by volume then ZIP, scales bars, highlights and preserv
   assert.deepEqual(result, { highlightFound: true });
   const rows = descendants(e['detail-content']).find(n => n.tag === 'tbody').children;
   assert.deepEqual(rows.map(row => row.children[0].textContent), ['00123', '00987', '00002', '00003', '00001']);
-  assert.deepEqual(rows.slice(0,4).map(row => row.children[1].children[0].children[0].style.width), ['100%', '100%', '50%', '0%']);
+  assert.deepEqual(rows.slice(0,4).map(row => row.children[1].children[1].children[0].style.width), ['100%', '100%', '50%', '0%']);
   assert.equal(rows.at(-1).children[1].children.length, 0);
-  assert.equal(rows[2].className, 'zip-target'); assert.ok(rows.every(row => row.children.length === 4));
+  assert.equal(rows[2].className, 'zip-target'); assert.ok(rows.every(row => row.children.length === 5));
+  assert.deepEqual(rows.map(row => row.children[2].textContent), ['40%', '40%', '20%', '0%', '—']);
   assert.equal(zips[0].postal_code, '00987');
   assert.deepEqual(await openRouteDetail({ route_id: 1 }, undefined, undefined, { highlightZip: '99999' }), { highlightFound: false });
 });
@@ -1137,7 +1159,7 @@ test('RD1b ZIP sorting puts invalid values last and preserves frozen input when 
   assert.equal(rows.length, zips.length);
   assert.deepEqual(rows.slice(0, 6).map((row) => row.children[0].textContent),
     ['00123', '00987', '10', '2', '94005', '94005']);
-  assert.deepEqual(rows.map((row) => row.children[2].textContent),
+  assert.deepEqual(rows.map((row) => row.children[3].textContent),
     [4, 2, 9, 10, 0, 6, 1, 3, 5, 7, 8].map((index) => index.toFixed(2)));
   assert.deepEqual(detail, original);
   assert.equal(detail.zips, zips);
@@ -1188,15 +1210,16 @@ test('RM5 modal uses shared five colors for system route and ZIP difficulties an
     const data = { zip_count: words.length, fetched_at: time, zips: words.map(postal_code_difficulty => ({ postal_code: '00123', postal_code_difficulty })) };
     globalThis.fetch = async () => ({ status: 200, json: async () => data });
     await openRouteDetail(row, new Element('button'), time);
-    const info = Object.fromEntries(e['detail-content'].children[0].children.map(item => [item.children[0].textContent, item.children[1]]));
-    assert.equal(e['detail-difficulty'].children[0].textContent, word);
-    assert.equal(e['detail-difficulty'].children[0].style.backgroundColor, difficultyColor(difficultyLevel(word)));
+    const info = metricValues(e);
+    assert.equal(info['难度级'].textContent, difficultyLevel(word) || '—');
     assert.equal(info['人工难度'].children[0].className, 'difficulty tone-easy');
     assert.deepEqual(info['人工难度'].children[0].style, {});
     const rows = descendants(e['detail-content']).find(node => node.tag === 'tbody').children;
     rows.forEach((row, i) => {
-      assert.equal(row.children[3].children[0].textContent, words[i]);
-      assert.equal(row.children[3].children[0].style.backgroundColor, difficultyColor(difficultyLevel(words[i])));
+      const badge = row.children[4].children[0], level = difficultyLevel(words[i]);
+      assert.equal(badge.textContent, level || '—');
+      assert.equal(badge.className, level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+      if (level) { assert.equal(badge.attributes['aria-label'], `难度 ${level}`); assert.equal(badge.title, words[i]); }
     });
   }
 });

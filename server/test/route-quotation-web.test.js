@@ -112,19 +112,36 @@ test('RQ-T3 dialog empty/error/network/retry states and stale requests', async t
   release(reply(200, data())); await closed; assert.match(allText(doc.body), /加载中/);
 });
 
-test('RQ-T3 profile list renders single/range prices as text, omits missing and does not request quotations', async t => {
+test('PC profile list omits prices and does not request quotations', async t => {
   const { doc, add, nodes } = fixture(t);
-  for (const id of ['updated', 'total', 'profile-routes', 'route-detail', 'detail-content', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary', 'message', 'retry', 'profiles', 'profile-station', 'profile-district']) add(id);
+  for (const id of ['updated', 'total', 'profile-routes', 'profile-list-title', 'profile-sort', 'route-detail', 'detail-content', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary', 'message', 'retry', 'profiles', 'profile-station', 'profile-district']) add(id);
   const rows = [[1.75, 1.75, 1], [1.75, 1.95, 2], [null, null, 0], [null, null, null]].map(([min, max, count], i) => ({ ...route, route_id: i + 1, quoted_zip_count: count, current_first_0_1lb_price_min: min, current_first_0_1lb_price_max: max }));
   const urls = [];
   globalThis.fetch = async url => { urls.push(url); return reply(200, url === '/api/districts' ? { districts: [{ id: 'mock', stations: [{ code: 'MOCKA', has_snapshot: true }] }] } : url.includes('route-profiles') ? { rows, total: 4 } : data()); };
   await import('../../web/app.js?rq-t3'); await new Promise(resolve => setImmediate(resolve));
-  const owners = nodes['profile-routes'].children.map(row => row.children[1].children[1].textContent);
-  assert.match(owners[0], /\$1\.75$/); assert.match(owners[1], /\$1\.75–\$1\.95$/);
-  for (const text of owners.slice(2)) assert.doesNotMatch(text, /\$/);
+  assert.equal(nodes['profile-routes'].children.length, 4);
+  for (const row of nodes['profile-routes'].children) assert.doesNotMatch(allText(row), /\$/);
   assert.ok(nodes['profile-routes'].children.every(row => walk(row).filter(n => n.tag === 'button').length === 1));
   assert.ok(!urls.some(url => url.includes('route-quotations')));
 
+});
+
+test('PC-T9 volume metric describes mixed and DMS sources without a dot', async t => {
+  const { add, nodes } = fixture(t);
+  for (const id of ['route-detail', 'detail-content', 'detail-title', 'detail-summary']) add(id);
+  globalThis.fetch = async url => reply(200, url.includes('route-history') ? { available: false } : { zips: [] });
+  for (const [source, text, title] of [
+    ['mixed', '部分 ZIP 用 DMS 补足', '部分邮编日报中没有，用 DMS 领件量补足'],
+    ['dms', 'DMS 领件量', '日报不可用，显示 DMS 领件量'],
+    ['daily_report', null, null],
+  ]) {
+    await openRouteDetail({ ...route, total_volume: 1234, total_volume_source: source });
+    const metric = nodes['detail-content'].children[0].children[0];
+    assert.equal(metric.children[1].textContent, '1,234');
+    assert.ok(!walk(metric.children[1]).some(node => node.className === 'volume-source'));
+    const note = metric.children.find(node => node.className === 'pc-volume-source');
+    assert.equal(note?.textContent ?? null, text); assert.equal(note?.title ?? null, title);
+  }
 });
 
 test('PL metric price opens shared quotation dialog and date view labels current quotes', async t => {
@@ -134,9 +151,11 @@ test('PL metric price opens shared quotation dialog and date view labels current
   globalThis.fetch = async url => { urls.push(url); return reply(200, url.includes('route-history') ? { available: false } : url.includes('route-details') ? { zips: [] } : data()); };
   await openRouteDetail({ ...route, quoted_zip_count: 2, current_first_0_1lb_price_min: 1.75, current_first_0_1lb_price_max: 1.95 }, undefined, undefined, { date: '2026-11-08' });
   const cards = nodes['detail-content'].children[0];
-  assert.equal(cards.children.length, 5);
+  // PC-H replaces the nested lists and divider with six metric items.
+  assert.equal(cards.tag, 'dl'); assert.equal(cards.children.length, 6);
+  assert.deepEqual(cards.children.map(item => item.className), ['pc-metric pc-metric-key', 'pc-metric pc-metric-key', 'pc-metric', 'pc-metric', 'pc-metric', 'pc-metric']);
   const price = cards.children[3], button = price.children[1].children[0];
-  assert.equal(button.textContent, '$1.75–$1.95'); assert.equal(price.children[2].textContent, '当前报价');
+  assert.equal(button.textContent, '$1.75–$1.95'); assert.equal(price.children[1].children[1].textContent, '当前报价');
   await button.listeners.click();
   assert.ok(urls.includes('/api/route-quotations?route_id=123'));
   assert.equal(doc.body.children.at(-1).open, true); assert.match(allText(doc.body), /MOCK-001 · 价格详情/);
@@ -172,6 +191,7 @@ test('RQ-T3 assets are allowlisted and frontend contains no HTML injection or ex
   }
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /<thead>|id="rows"|id="table-container"/);
-  for (const key of ['name', 'pickup_volume', 'pph', 'price', 'route_difficulty']) assert.ok(html.includes(`id="sort-${key}"`));
+  assert.match(html, /<select id="profile-sort"/);
+  for (const value of ['name', 'pickup_volume:desc', 'pickup_volume:asc', 'pph:desc', 'pph:asc', 'price:desc', 'price:asc', 'route_difficulty:desc', 'route_difficulty:asc']) assert.ok(html.includes(`value="${value}"`));
   assert.match(html, /title="首票价格 0–1\(lb\) \/ Quotation for the First Parcel 0–1\(lb\)"/);
 });

@@ -1,5 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { openRouteDetail, clearRouteDetail, summarizeMetric } from '../../web/route-detail.js';
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
@@ -72,6 +73,12 @@ test('RH-T2 lazy history, tabs and keyboard aria, periods, cards, SVG gaps and s
   const panel = h.history();
   for (const word of ['最近 7 天中有 3 天数据', '已有 3 天数据', '最近一次出现：', '曾用名：OLD-A、OLD-B', '领件量', '首公里距离 (mile)', 'ZIP 数量', '难度 3 → 4', 'DSP <A> → B', 'ZIP +1 / −0']) assert.ok(text(panel).includes(word), word);
   assert.equal(all(panel).filter(n => n.className === 'rh-card').length, 4);
+  // PC-K3 separates the value and its date into distinct elements.
+  const firstCard = all(panel).find(n => n.className === 'rh-card');
+  assert.equal(firstCard.children[1].className, 'rh-current');
+  assert.equal(firstCard.children[1].textContent, '200');
+  assert.equal(firstCard.children[2].className, 'rh-date');
+  assert.match(firstCard.children[2].textContent, /^\d+\/\d+ 的数据$/);
   const charts = all(panel).filter(n => n.tag === 'svg'); assert.equal(charts.length, 4);
   assert.equal(all(charts[0]).filter(n => n.tag === 'polyline').length, 1); // day -4 isolated; -2/-1 connected
   assert.equal(all(charts[2]).filter(n => n.tag === 'circle').length, 1);
@@ -101,6 +108,23 @@ test('RH-T2 stale period and clear/reselect responses cannot overwrite new view'
   h.setHistory(() => reply({ available: false })); await h.tabs()[1].onclick();
   release(reply(fixture())); await next; assert.match(text(h.history()), /当前数据源不支持历史/);
 });
+test('PC-K3 sparse history threshold follows the selected period', async t => {
+  const h = harness(t), today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  let count7 = 3, count30 = 14;
+  h.setHistory(url => reply({ available: true, points: Array.from({ length: url.endsWith('days=7') ? count7 : count30 }, (_, i) => ({ day: new Date(Date.parse(`${today}T00:00:00Z`) - i * 86400000).toISOString().slice(0, 10), pph: 1 })) }));
+  await openRouteDetail(route); await h.tabs()[1].onclick();
+  const sparse = () => all(h.history()).find(n => n.className === 'rh-card' && text(n).includes('PPH')).children[0].children.find(n => n.className === 'rh-sparse');
+  assert.equal(sparse().textContent, '仅 3 天有数据');
+  count7 = 4; await h.history().children[0].children[0].listeners.click(); assert.equal(sparse(), undefined);
+  await h.history().children[0].children[1].listeners.click(); assert.equal(sparse().textContent, '仅 14 天有数据');
+  count30 = 15; await openRouteDetail(route); await h.tabs()[1].onclick();
+  await h.history().children[0].children[1].listeners.click(); assert.equal(sparse(), undefined);
+});
+test('PC-K3 history layout uses a borderless two-column grid', () => {
+  const css = readFileSync(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.profile-page \.rh-cards\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.profile-page \.rh-card\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent/);
+});
 
 test('PL overview trends share summary rules and a single 30-day request with history', async t => {
   const h = harness(t);
@@ -109,13 +133,74 @@ test('PL overview trends share summary rules and a single 30-day request with hi
     h.setHistory(() => reply(data)); await openRouteDetail(route); await tick();
     const overview = all(h.nodes['detail-content']);
     assert.deepEqual(overview.filter(n => n.className === 'rh-trend').map(n => [n.textContent, n.hidden]), [[expected, false], [expected, false]]);
-    assert.equal(overview.filter(n => n.tag === 'svg').length, 2);
+    assert.equal(overview.filter(n => n.tag === 'svg').length, 1);
+    const controls = overview.find(n => n.className === 'pc-trend-controls');
+    assert.deepEqual(controls.children.map(n => n.attributes['aria-pressed']), ['true', 'false']);
+    const beforeSwitch = h.calls.length;
+    controls.children[1].listeners.click();
+    assert.equal(h.calls.length, beforeSwitch);
+    assert.deepEqual(controls.children.map(n => n.attributes['aria-pressed']), ['false', 'true']);
+    assert.match(all(h.nodes['detail-content']).find(n => n.tag === 'svg').attributes['aria-label'], /^PPH/);
+    assert.equal(all(h.nodes['detail-content']).find(n => n.className === 'pc-trend-ticks').children.length, 5);
     const before = h.calls.length;
     await h.tabs()[1].onclick();
     await h.history().children[0].children[1].listeners.click();
     assert.equal(h.calls.length, before + 1, 'only 7-day history adds a request');
     if (values.length) assert.deepEqual(all(h.history()).filter(n => n.className === 'rh-trend').slice(0, 2).map(n => n.textContent), [expected, expected]);
     else assert.match(text(h.history()), /暂无历史数据/);
+  }
+});
+
+test('PC overview chart keeps gaps, geometry and pointer snapping when stretched', async t => {
+  const h = harness(t), data = fixture(); h.setHistory(() => reply(data));
+  await openRouteDetail(route); await tick();
+  const overview = all(h.nodes['detail-content']);
+  const svg = overview.find(n => n.tag === 'svg');
+  assert.equal(svg.attributes.viewBox, '0 0 800 200');
+  assert.equal(all(svg).filter(n => n.tag === 'polygon').length, 0); // PC-G omits sparse fills.
+  assert.equal(all(svg).filter(n => n.tag === 'polyline').length, 1);
+  const circles = all(svg).filter(n => n.tag === 'circle');
+  assert.deepEqual(circles.map(n => Number(n.attributes.cx)), [4, 2, 1].map(n => 800 * 8 / 300 + (29 - n) / 29 * (800 * 284 / 300)));
+  assert.deepEqual(circles.map(n => Number(n.attributes.cy)), [0, 100, 200].map(v => 200 * 76 / 88 - v / 200 * 200 * 64 / 88));
+  assert.ok(Math.abs(Number(circles[2].attributes.cy) - 200 * 12 / 88) < 1e-10);
+  svg.getBoundingClientRect = () => ({ left: 100, top: 0, width: 400, height: 140 });
+  svg.listeners.pointermove({ clientX: 100 + Number(circles[2].attributes.cx) / 2 });
+  const tip = overview.find(n => n.className === 'pl-chart-tooltip');
+  assert.equal(tip.hidden, false);
+  assert.match(text(tip), /200 件/);
+});
+
+test('PC historical chart preserves 300 by 88 coordinates', async t => {
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  await openRouteDetail(route); await h.tabs()[1].onclick();
+  const svg = all(h.history()).find(n => n.tag === 'svg');
+  const xs = [2, 4, 5].map(i => 8 + i / 6 * 284);
+  const ys = [0, 100, 200].map(v => 76 - v / 200 * 64);
+  assert.equal(svg.attributes.viewBox, '0 0 300 88');
+  assert.deepEqual(all(svg).filter(n => n.tag === 'circle').map(n => [Number(n.attributes.cx), Number(n.attributes.cy)]), xs.map((x, i) => [x, ys[i]]));
+  assert.equal(all(svg).find(n => n.tag === 'polyline').attributes.points, `${xs[1]},${ys[1]} ${xs[2]},${ys[2]}`);
+  assert.deepEqual(all(svg).filter(n => n.attributes.class === 'rh-change-marker').map(n => [Number(n.attributes.x1), Number(n.attributes.x2), Number(n.attributes.y1), Number(n.attributes.y2)]), [xs[1], xs[2]].map(x => [x, x, 6, 82]));
+});
+
+test('PC-G overview fill starts at fifteen known days', async t => {
+  const h = harness(t);
+  for (const count of [14, 15]) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+    const data = { available: true, latest_day: today, points: Array.from({ length: count }, (_, i) => ({ day: new Date(Date.parse(`${today}T00:00:00Z`) - i * 86400000).toISOString().slice(0, 10), pickup_volume: i + 1, pph: i + 1 })), changes: [] };
+    h.setHistory(() => reply(data));
+    await openRouteDetail(route); await tick();
+    const svg = all(h.nodes['detail-content']).find(n => n.tag === 'svg');
+    assert.equal(all(svg).filter(n => n.tag === 'polygon').length, count === 15 ? 1 : 0);
+    assert.equal(all(svg).filter(n => n.tag === 'circle').length, count);
+    let notices = all(h.nodes['detail-content']).filter(n => n.className === 'pc-trend-sparse');
+    assert.deepEqual(notices.map(n => n.textContent), count === 14 ? ['近 30 天仅 14 天有数据'] : []);
+    const controls = all(h.nodes['detail-content']).find(n => n.className === 'pc-trend-controls');
+    data.points[0].pph = null;
+    controls.children[1].listeners.click();
+    notices = all(h.nodes['detail-content']).filter(n => n.className === 'pc-trend-sparse');
+    assert.deepEqual(notices.map(n => n.textContent), [`近 30 天仅 ${count - 1} 天有数据`]);
+    controls.children[0].listeners.click();
+    assert.equal(all(h.nodes['detail-content']).filter(n => n.className === 'pc-trend-sparse').length, count === 14 ? 1 : 0);
   }
 });
 

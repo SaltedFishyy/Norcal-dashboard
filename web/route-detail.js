@@ -1,7 +1,6 @@
 import { apiUrl, formatViewDate, pacificToday } from './date-view.js';
-import { routeColor } from './route-colors.js';
 import { openPriceDetail } from './price-detail.js';
-import { difficultyColor, difficultyLevel } from './difficulty.js';
+import { difficultyLevel } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume } from './format.js';
 
 let sequence = 0;
@@ -9,9 +8,14 @@ const historyViews = new WeakMap();
 const visibleCharts = new Set();
 const hideChartTips = () => { for (const hide of visibleCharts) hide(); };
 const codes = new Set(['invalid_route_id', 'route_detail_invalid', 'internal_error', 'not_found', 'method_not_allowed']);
+// Titles mirror decorateVolume in format.js:113–114.
+const volumeSourceNotes = {
+  mixed: ['部分 ZIP 用 DMS 补足', '部分邮编日报中没有，用 DMS 领件量补足'],
+  dms: ['DMS 领件量', '日报不可用，显示 DMS 领件量'],
+};
 const columns = [
   ['ZIP', 'postal_code'], [t.pickupDaily, 'zip_volume', 'pickup'],
-  [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
+  ['占比', 'zip_volume', 'share'], [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
 ];
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -19,48 +23,46 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
-function difficulty(value, manual = false) {
+function difficulty(value) {
   if (value === null || value === undefined || value === '') return element('span', '—');
-  if (manual) return element('span', formatValue(value), `difficulty tone-${difficultyTone(value)}`);
-  const node = element('span', formatValue(value), 'difficulty system-difficulty');
-  const level = difficultyLevel(value);
-  node.style.backgroundColor = difficultyColor(level);
-  node.style.color = ['B', 'D', null].includes(level) ? '#0f172a' : '#ffffff';
-  return node;
+  return element('span', formatValue(value), `difficulty tone-${difficultyTone(value)}`);
+}
+export function zipShare(value, total) {
+  return Number.isFinite(value) && total !== 0 ? `${Math.round(value / total * 100)}%` : '—';
 }
 function renderHeading(row, data, options) {
   document.getElementById('detail-title').textContent = formatValue(row.route_name);
-  document.getElementById('detail-swatch').style.backgroundColor = routeColor(row.route_id);
-  document.getElementById('detail-difficulty').replaceChildren(difficulty(row.route_difficulty));
   const zipCount = data ? data.zip_count : Array.isArray(row.postal_codes) ? row.postal_codes.length : null;
-  document.getElementById('detail-summary').textContent = `${formatValue(row.station)} · ${formatValue(row.dsp_name)} · Route ID ${formatValue(row.route_id)} · ${formatNumber(zipCount, 0)} 个 ZIP${options.date ? ` · ${formatViewDate(options.date)} 的数据` : ''}`;
+  document.getElementById('detail-summary').textContent = `${formatValue(row.dsp_name)}　Route ID ${formatValue(row.route_id)}　${formatNumber(zipCount, 0)} 个 ZIP${options.date ? `　${formatViewDate(options.date)} 的数据` : ''}`;
 }
 function metricCards(row, options) {
-  const cards = element('dl', undefined, 'pl-metrics');
+  const cards = element('dl', undefined, 'pc-metrics');
   const trends = new Map();
-  for (const [key, label, digits] of [
-    ['pickup_volume', t.volume, 0], ['pph', t.pph, 2], ['first_mile_distance', t.firstMile, 2],
-    ['price', t.firstPrice], ['manual', t.manualDifficulty],
-  ]) {
-    const card = element('div', undefined, 'pl-metric'), value = element('dd');
-    card.append(element('dt', label), value);
+  for (const [key, label, digits] of [['pickup_volume', t.volume, 0], ['pph', t.pph, 2]]) {
+    const item = element('div', undefined, 'pc-metric pc-metric-key'), value = element('dd');
+    const number = key === 'pickup_volume' ? routeVolume(row) : row[key];
+    value.textContent = formatNumber(number, digits, digits);
+    const trend = element('small', '', 'rh-trend');
+    if (key === 'pickup_volume') trend.title = '来自 DMS 领件量历史';
+    trend.hidden = true; trends.set(key, trend);
+    item.append(element('dt', label), value, trend);
+    const note = key === 'pickup_volume' && Number.isFinite(number) && volumeSourceNotes[row.total_volume_source];
+    if (note) { const source = element('small', note[0], 'pc-volume-source'); source.title = note[1]; item.append(source); }
+    cards.append(item);
+  }
+  for (const [key, label] of [['distance', '首公里距离'], ['price', t.firstPrice], ['grade', '难度级'], ['manual', t.manualDifficulty]]) {
+    const item = element('div', undefined, 'pc-metric'), value = element('dd');
+    if (key === 'distance') value.textContent = Number.isFinite(row.first_mile_distance) ? `${formatNumber(row.first_mile_distance, 2, 2)} mi` : '—';
+    if (key === 'grade') value.textContent = difficultyLevel(row.route_difficulty) || '—';
+    if (key === 'manual') value.append(difficulty(row.route_difficulty_manual));
     if (key === 'price') {
       if (row.quoted_zip_count > 0) {
         const button = element('button', formatPriceRange(row.current_first_0_1lb_price_min, row.current_first_0_1lb_price_max), 'price-link');
         button.type = 'button'; button.addEventListener('click', () => openPriceDetail(row, button)); value.append(button);
       } else value.textContent = '—';
-      if (options.date) card.append(element('small', t.currentQuote, 'detail-note'));
-    } else if (key === 'manual') value.append(difficulty(row.route_difficulty_manual, true));
-    else {
-      const number = key === 'pickup_volume' ? routeVolume(row) : row[key];
-      value.textContent = formatNumber(number, digits, digits);
-      if (key === 'pickup_volume') decorateVolume(value, number, row.total_volume_source, row.total_volume_report_date);
+      if (options.date) value.append(element('small', t.currentQuote, 'detail-note'));
     }
-    if (key === 'pickup_volume' || key === 'pph') {
-      card.className += ' pl-metric-key';
-      const trend = element('small', '', 'rh-trend'); if (key === 'pickup_volume') trend.title = '来自 DMS 领件量历史'; trend.hidden = true; card.append(trend); trends.set(key, trend);
-    }
-    cards.append(card);
+    item.append(element('dt', label), value); cards.append(item);
   }
   return { cards, trends };
 }
@@ -73,18 +75,19 @@ function updatedFooter(fetchedAt, data) {
   }
   return footer;
 }
-function renderDetail(content, data, highlightZip) {
+function renderDetail(content, data, highlightZip, heading) {
   let target;
   const scroll = element('div', undefined, 'detail-table-scroll');
   scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', t.zipTable);
   const table = element('table'), head = element('thead'), header = element('tr'), body = element('tbody');
   table.append(element('caption', t.zipCaption, 'sr-only'));
   for (const [label, , kind] of columns) {
-    const th = element('th', label, kind === 'number' || kind === 'pickup' ? 'numeric' : undefined);
+    const th = element('th', label, kind === 'number' || kind === 'pickup' || kind === 'share' ? 'numeric' : undefined);
     th.setAttribute('scope', 'col'); header.append(th);
   }
   head.append(header);
   const maximum = Math.max(0, ...data.zips.map(zip => Number.isFinite(zipVolume(zip)) ? zipVolume(zip) : 0));
+  const total = data.zips.reduce((sum, zip) => sum + (Number.isFinite(zipVolume(zip)) ? zipVolume(zip) : 0), 0);
   const sortedZips = [...data.zips].sort((a, b) => {
     const av = zipVolume(a), bv = zipVolume(b);
     if (Number.isFinite(av) !== Number.isFinite(bv)) return Number.isFinite(av) ? -1 : 1;
@@ -102,8 +105,12 @@ function renderDetail(content, data, highlightZip) {
     for (const [, field, kind] of columns) {
       const td = element('td');
       if (kind === 'difficulty') {
-        if (zip[field] === null || zip[field] === undefined || zip[field] === '') td.textContent = '—';
-        else td.append(difficulty(zip[field]));
+        const level = difficultyLevel(zip[field]);
+        const badge = element('span', level || '—', level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+        if (level) { badge.setAttribute('aria-label', `难度 ${level}`); badge.title = String(zip[field]); }
+        td.append(badge);
+      } else if (kind === 'share') {
+        td.className = 'numeric'; td.textContent = zipShare(zipVolume(zip), total);
       } else {
         const number = kind === 'pickup' ? zipVolume(zip) : zip[field];
         td.textContent = kind === 'pickup' ? formatNumber(number, 0, 0) : kind === 'number' ? formatNumber(zip[field], 2, 2) : formatValue(zip[field]);
@@ -113,7 +120,7 @@ function renderDetail(content, data, highlightZip) {
           bar.style.width = `${maximum > 0 ? number / maximum * 100 : 0}%`;
           track.setAttribute('aria-hidden', 'true'); track.append(bar);
           const value = element('span', td.textContent); decorateVolume(value, number, zip.zip_volume_source, zip.zip_volume_report_date, true);
-          td.replaceChildren(track, value);
+          td.replaceChildren(value, track);
         }
       }
       tr.append(td);
@@ -122,7 +129,8 @@ function renderDetail(content, data, highlightZip) {
   }
   table.append(head, body); scroll.append(table);
   const reportDate = data.total_volume_report_date || data.zips.find(zip => zip.zip_volume_report_date)?.zip_volume_report_date;
-  content.replaceChildren(element('p', reportDate ? `总单量：日报 ${reportDate}` : '总单量：DMS 领件量', 'detail-note'), scroll);
+  heading.replaceChildren(element('h3', t.zipTable), element('span', reportDate ? `日报 ${reportDate}` : 'DMS 领件量', 'pc-source'));
+  content.replaceChildren(scroll);
   target?.scrollIntoView({ block: 'center' });
   return { highlightFound: Boolean(target) };
 }
@@ -140,8 +148,6 @@ export function clearRouteDetail(message = t.empty) {
   }
   document.getElementById('detail-title').textContent = '线路详情';
   document.getElementById('detail-summary').textContent = '';
-  document.getElementById('detail-difficulty').replaceChildren();
-  document.getElementById('detail-swatch').style.backgroundColor = 'transparent';
   const content = document.getElementById('detail-content');
   content.hidden = false;
   content.setAttribute('aria-busy', 'false');
@@ -155,16 +161,18 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
   const current = ++sequence;
   renderHeading(row, undefined, options);
   const { cards, trends } = metricCards(row, options);
-  const trendSection = element('section', undefined, 'pl-card pl-overview-trend');
+  const trendSection = element('section', undefined, 'pl-overview-trend');
   const trendBody = element('div');
   trendBody.replaceChildren(element('p', t.loading, 'detail-status'));
-  trendSection.append(element('h3', t.recentTrend), trendBody);
-  const zipSection = element('section', undefined, 'pl-card pl-zips'), zipBody = element('div');
-  zipSection.append(element('h3', t.zipTable), zipBody);
-  const grid = element('div', undefined, 'pl-overview-grid'); grid.append(trendSection, zipSection);
+  const trendHeading = element('div', undefined, 'pc-trend-heading');
   const footer = updatedFooter(fetchedAt);
-  content.replaceChildren(cards, grid, footer);
-  setupHistory(panel, content, row, current, options, trendBody, trends);
+  trendHeading.append(element('h3', t.recentTrend), footer);
+  trendSection.append(trendHeading, trendBody);
+  const zipSection = element('section', undefined, 'pl-zips'), zipBody = element('div');
+  const zipHeading = element('div', undefined, 'pc-zip-heading'); zipHeading.append(element('h3', t.zipTable)); zipSection.append(zipHeading, zipBody);
+  const grid = element('div', undefined, 'pl-overview-grid'); grid.append(zipSection, trendSection);
+  content.replaceChildren(cards, grid);
+  setupHistory(panel, content, row, current, options, trendBody, trends, trendHeading, footer);
   const showStatus = (...nodes) => zipBody.replaceChildren(...nodes);
   showStatus(element('p', t.loading, 'detail-status'));
   content.setAttribute('aria-busy', 'true');
@@ -175,7 +183,7 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
     if (response.status === 200 && Array.isArray(data?.zips)) {
       renderHeading(row, data, options);
       footer.replaceChildren(...Array.from(updatedFooter(fetchedAt, data).children));
-      const result = renderDetail(zipBody, data, options.highlightZip);
+      const result = renderDetail(zipBody, data, options.highlightZip, zipHeading);
       return result;
     }
     else if (response.status === 404 && data?.error === 'route_detail_not_found') {
@@ -205,7 +213,9 @@ export function summarizeMetric(points, key) {
 }
 const shortDay = day => day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : '—';
 const dayNumber = day => Date.parse(`${day}T00:00:00Z`) / 86400000;
-function sparkline(points, key, days, end, changes, label) {
+// PC-G display rule: sparse overview charts omit the area fill.
+const OVERVIEW_FILL_MIN_DAYS = 15;
+function sparkline(points, key, days, end, changes, label, { width = 300, height = 88, overview = false } = {}) {
   const container = element('div', undefined, 'pl-chart-container');
   const tooltip = element('div', '', 'pl-chart-tooltip');
   tooltip.hidden = true;
@@ -213,38 +223,46 @@ function sparkline(points, key, days, end, changes, label) {
   tooltip.setAttribute('aria-atomic', 'true');
   const svg = document.createElementNS('http:' + '//www.w3.org/2000/svg', 'svg');
   svg.setAttribute('tabindex', '0');
-  svg.setAttribute('viewBox', '0 0 300 88'); svg.setAttribute('role', 'img');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.setAttribute('role', 'img');
+  if (overview) svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-label', `${label}，最近 ${days} 天；缺失日期断开`);
   svg.setAttribute('class', 'rh-chart');
   const start = dayNumber(end) - days + 1, known = points.filter(p => Number.isFinite(p[key]));
   const values = known.map(p => p[key]), min = Math.min(...values), max = Math.max(...values);
-  const x = day => 8 + (dayNumber(day) - start) / (days - 1) * 284;
-  const y = value => max === min ? 44 : 76 - (value - min) / (max - min) * 64;
+  const leftPad = width * 8 / 300, span = width * 284 / 300;
+  const x = day => leftPad + (dayNumber(day) - start) / (days - 1) * span;
+  const y = value => max === min ? height / 2 : height * 76 / 88 - (value - min) / (max - min) * height * 64 / 88;
   const shape = (tag, attributes) => {
     const node = document.createElementNS('http:' + '//www.w3.org/2000/svg', tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
     svg.append(node);
     return node;
   };
+  if (overview) for (const fraction of [12 / 88, 44 / 88, 76 / 88])
+    shape('line', { x1: leftPad, x2: width - leftPad, y1: height * fraction, y2: height * fraction, stroke: '#1F2A3A', 'vector-effect': 'non-scaling-stroke' });
   for (const day of new Set(changes.map(change => change.day))) {
     if (dayNumber(day) >= start && dayNumber(day) <= dayNumber(end))
-      shape('line', { x1: x(day), x2: x(day), y1: 6, y2: 82, class: 'rh-change-marker' });
+      shape('line', { x1: x(day), x2: x(day), y1: height * 6 / 88, y2: height * 82 / 88, class: 'rh-change-marker' });
   }
   const byDay = new Map(points.map(p => [dayNumber(p.day), p[key]]));
   let segment = [];
   const circles = new Map();
   const flush = () => {
-    if (segment.length > 1) shape('polyline', { points: segment.join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': 2 });
+    if (segment.length > 1) {
+      if (overview && validDayCount >= OVERVIEW_FILL_MIN_DAYS) shape('polygon', { points: `${segment[0].split(',')[0]},${height * 76 / 88} ${segment.join(' ')} ${segment.at(-1).split(',')[0]},${height * 76 / 88}`, fill: 'currentColor', opacity: .08 });
+      shape('polyline', { points: segment.join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': 2, ...(overview ? { 'vector-effect': 'non-scaling-stroke' } : {}) });
+    }
     segment = [];
   };
+  const validDayCount = [...byDay].filter(([day, value]) => day >= start && day < start + days && Number.isFinite(value)).length;
   for (let day = start; day < start + days; day++) {
-    const value = byDay.get(day), px = 8 + (day - start) / (days - 1) * 284;
+    const value = byDay.get(day), px = leftPad + (day - start) / (days - 1) * span;
     if (!Number.isFinite(value)) { flush(); continue; }
     segment.push(`${px},${y(value)}`);
     circles.set(day, shape('circle', { cx: px, cy: y(value), r: 3, fill: 'currentColor' }));
   }
   flush();
-  const guide = shape('line', { y1: 6, y2: 82, class: 'pl-chart-guide', visibility: 'hidden' });
+  const guide = shape('line', { y1: height * 6 / 88, y2: height * 82 / 88, class: 'pl-chart-guide', visibility: 'hidden' });
   // Reuse the plotted circles: missing-day segments and their coordinates stay intact.
   const validDays = [...byDay.keys()].filter(day => day >= start && day < start + days && Number.isFinite(byDay.get(day))).sort((a, b) => a - b);
   let selected = null, highlighted;
@@ -257,8 +275,9 @@ function sparkline(points, key, days, end, changes, label) {
   };
   const outside = event => { if (!container.contains(event.target)) hide(); };
   const geometry = () => {
-    const rect = svg.getBoundingClientRect(), scale = Math.min(rect.width / 300, rect.height / 88);
-    return { rect, scale, left: (rect.width - 300 * scale) / 2, top: (rect.height - 88 * scale) / 2 };
+    const rect = svg.getBoundingClientRect(), scale = Math.min(rect.width / width, rect.height / height);
+    return overview ? { rect, scaleX: rect.width / width, scaleY: rect.height / height, left: 0, top: 0 }
+      : { rect, scaleX: scale, scaleY: scale, left: (rect.width - width * scale) / 2, top: (rect.height - height * scale) / 2 };
   };
   const show = day => {
     if (!Number.isFinite(byDay.get(day))) { hide(); return; }
@@ -272,19 +291,19 @@ function sparkline(points, key, days, end, changes, label) {
     const dailyChanges = changes.filter(change => change.day === date);
     if (dailyChanges.length) tooltip.append(element('div', dailyChanges.map(formatHistoryChange).join('；')));
     tooltip.hidden = false;
-    const { scale, left, top } = geometry();
-    const width = container.getBoundingClientRect().width, height = container.getBoundingClientRect().height;
-    const pointX = left + px * scale, pointY = top + y(byDay.get(day)) * scale;
-    tooltip.style.left = `${Math.max(0, Math.min(pointX + 10, width - tooltip.offsetWidth))}px`;
-    tooltip.style.top = `${Math.max(0, Math.min(pointY + 10, height - tooltip.offsetHeight))}px`;
+    const { scaleX, scaleY, left, top } = geometry();
+    const bounds = container.getBoundingClientRect();
+    const pointX = left + px * scaleX, pointY = top + y(byDay.get(day)) * scaleY;
+    tooltip.style.left = `${Math.max(0, Math.min(pointX + 10, bounds.width - tooltip.offsetWidth))}px`;
+    tooltip.style.top = `${Math.max(0, Math.min(pointY + 10, bounds.height - tooltip.offsetHeight))}px`;
     visibleCharts.add(hide);
     document.addEventListener('pointerdown', outside, true);
   };
   const atPointer = event => {
-    const { rect, scale, left } = geometry();
-    if (scale <= 0) return;
-    const px = (event.clientX - rect.left - left) / scale;
-    show(start + Math.max(0, Math.min(days - 1, Math.round((px - 8) / 284 * (days - 1)))));
+    const { rect, scaleX, left } = geometry();
+    if (scaleX <= 0) return;
+    const px = (event.clientX - rect.left - left) / scaleX;
+    show(start + Math.max(0, Math.min(days - 1, Math.round((px - leftPad) / span * (days - 1)))));
   };
   svg.addEventListener('pointermove', atPointer);
   svg.addEventListener('pointerdown', event => { if (['touch', 'pen'].includes(event.pointerType)) atPointer(event); });
@@ -315,6 +334,12 @@ function trendText(trend) {
   return trend === 'flat' ? '持平' : !trend || trend === 'insufficient' ? '数据不足'
     : `${trend.direction === 'up' ? '↑' : '↓'} ${formatNumber(Math.abs(trend.pct) * 100, 0)}%`;
 }
+// PC-K3: a metric is sparse when fewer than half of the selected days have values.
+function sparseHistoryDayCount(points, key, days, end) {
+  const start = dayNumber(end) - days + 1;
+  const count = new Set(points.filter(point => dayNumber(point.day) >= start && dayNumber(point.day) <= dayNumber(end) && Number.isFinite(point[key])).map(point => point.day)).size;
+  return count < days / 2 ? count : null;
+}
 function renderHistory(target, data, days, end) {
   const points = data.points, changes = data.changes ?? [];
   target.replaceChildren(element('p', `最近 ${days} 天中有 ${new Set(points.map(point => point.day)).size} 天数据`, 'detail-note'));
@@ -328,7 +353,11 @@ function renderHistory(target, data, days, end) {
   const cards = element('div', undefined, 'rh-cards');
   for (const [key, label, digits] of [['pickup_volume', '领件量', 0], ['pph', 'PPH', 2], ['first_mile_distance', '首公里距离 (mile)', 2], ['zip_count', 'ZIP 数量', 0]]) {
     const stats = summarizeMetric(points, key), card = element('section', undefined, 'rh-card');
-    card.append(element('h3', label), element('p', `${formatNumber(stats.current, digits)} · ${shortDay(stats.current_day)}`, 'rh-current'));
+    const heading = element('div', undefined, 'rh-heading'), sparse = sparseHistoryDayCount(points, key, days, end);
+    heading.append(element('h3', label));
+    if (sparse !== null) heading.append(element('span', `仅 ${sparse} 天有数据`, 'rh-sparse'));
+    card.append(heading, element('p', formatNumber(stats.current, digits), 'rh-current'),
+      element('p', `${shortDay(stats.current_day)} 的数据`, 'rh-date'));
     const list = element('dl');
     for (const [name, value, places] of [['平均', stats.avg, 1], ['最高', stats.max, digits], ['最低', stats.min, digits]]) {
       const item = element('div'); item.append(element('dt', name), element('dd', formatNumber(value, places, places))); list.append(item);
@@ -345,7 +374,7 @@ function renderHistory(target, data, days, end) {
     section.append(list); target.append(section);
   }
 }
-function setupHistory(panel, overview, row, opening, options, trendBody, trends) {
+function setupHistory(panel, overview, row, opening, options, trendBody, trends, trendHeading, footer) {
   let view = historyViews.get(panel);
   if (!view) {
     const tabs = element('div', undefined, 'rh-tabs'), history = element('div');
@@ -389,13 +418,32 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends)
       trendBody.replaceChildren(element('p', failed ? '无法加载线路历史 (server_unreachable)。' : '当前数据源不支持历史', 'detail-status'));
       return;
     }
-    const charts = element('div', undefined, 'pl-trend-charts');
-    for (const [key, label] of [['pickup_volume', '领件量'], ['pph', t.pph]]) {
-      const chart = element('section');
-      chart.append(element('h4', label), sparkline(data.points, key, 30, end, data.changes ?? [], label)); charts.append(chart);
+    const controls = element('div', undefined, 'pc-trend-controls');
+    controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', '趋势指标');
+    const metrics = [['pickup_volume', '领件量'], ['pph', t.pph]];
+    const buttons = metrics.map(([key, label], index) => {
+      const button = element('button', label); button.type = 'button'; controls.append(button);
+      button.addEventListener('click', () => selectMetric(index)); return button;
+    });
+    trendHeading.replaceChildren(trendHeading.children[0], controls, footer);
+    function selectMetric(index) {
+      hideChartTips();
+      buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+      const [key, label] = metrics[index];
+      const start = dayNumber(end) - 29;
+      const byDay = new Map(data.points.map(point => [dayNumber(point.day), point[key]]));
+      const count = [...byDay].filter(([day, value]) => day >= start && day <= dayNumber(end) && Number.isFinite(value)).length;
+      const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', `近 30 天仅 ${count} 天有数据`, 'pc-trend-sparse') : null;
+      trendHeading.replaceChildren(trendHeading.children[0], controls, ...(notice ? [notice] : []), footer);
+      const chart = sparkline(data.points, key, 30, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
+      const ticks = element('div', undefined, 'pc-trend-ticks');
+      for (let i = 0; i < 5; i++) ticks.append(element('span', shortDay(new Date((dayNumber(end) - 29 + Math.round(i * 29 / 4)) * 86400000).toISOString().slice(0, 10))));
+      trendBody.replaceChildren(chart, ticks);
+    }
+    for (const [key] of metrics) {
       const trend = trends.get(key); trend.textContent = trendText(summarizeMetric(data.points, key).trend); trend.hidden = false;
     }
-    trendBody.replaceChildren(charts);
+    selectMetric(0);
   });
   async function load() {
     hideChartTips();

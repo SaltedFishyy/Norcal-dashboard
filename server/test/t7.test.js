@@ -317,12 +317,12 @@ test('T7 app renders API order and text safely, and handles retries and failures
   assert.equal(elements.total.textContent, '2 \u6761');
   const rendered = elements['profile-routes'].children;
   assert.equal(rendered.length, 2);
-  assert.equal(rendered[0].children[1].children[0].textContent, 'Mock Z');
-  assert.ok(rendered[0].children[1].children[1].textContent.startsWith(malicious));
-  assert.deepEqual(rendered[0].children[2].children.map(cell => cell.textContent), ['2.35', '12,345']);
+  assert.equal(rendered[0].children[0].children[0].textContent, 'Mock Z');
+  assert.ok(rendered[0].children[0].children[1].textContent.startsWith(malicious));
+  assert.deepEqual(rendered[0].children.slice(1, 3).map(cell => cell.textContent), ['12,345', '2.35']);
   assert.equal(rendered[0].children[3].textContent, 'S');
-  assert.equal(rendered[0].children.length, 5);
-  assert.equal(rendered[1].children[1].children[0].textContent, 'Mock A');
+  assert.equal(rendered[0].children.length, 4);
+  assert.equal(rendered[1].children[0].children[0].textContent, 'Mock A');
   for (const value of [null, undefined, '']) {
     reply = { status: 200, json: async () => ({ total: 1, rows: [{
       route_name: 'SFO02-042', pickup_volume: 1150, pph: 30, first_mile_distance: 3.9,
@@ -330,8 +330,8 @@ test('T7 app renders API order and text safely, and handles retries and failures
     }] }) };
     await elements.retry.listeners.click();
     const cells = elements['profile-routes'].children[0].children;
-    assert.equal(cells[1].children[0].textContent, 'SFO02-042');
-    assert.deepEqual(cells[2].children.map(cell => cell.textContent), ['30.00', '1,150']);
+    assert.equal(cells[0].children[0].textContent, 'SFO02-042');
+    assert.deepEqual(cells.slice(1, 3).map(cell => cell.textContent), ['1,150', '30.00']);
     assert.equal(cells[3].textContent, '\u2014');
     assert.equal(cells[3].children.length, 0);
   }
@@ -341,9 +341,9 @@ test('T7 app renders API order and text safely, and handles retries and failures
   }] }) };
   await elements.retry.listeners.click();
   const cells = elements['profile-routes'].children[0].children;
-  assert.deepEqual(cells[2].children.map(cell => cell.textContent), ['\u2014', '\u2014']);
+  assert.deepEqual(cells.slice(1, 3).map(cell => cell.textContent), ['\u2014', '\u2014']);
   assert.equal(cells[3].textContent, 'A');
-  assert.equal(cells[3].style.backgroundColor, difficultyColor('A'));
+  assert.equal(cells[3].className, 'pc-grade pc-grade-hot');
   for (const [value, tone] of [['D级 极易', 'easy'], ['C级 易', 'easy'], ['B级 中', 'medium'],
     ['A级 难', 'hard'], ['S级 极难', 'hard'], ['unknown', 'unknown']]) {
     reply = { status: 200, json: async () => ({ total: 1, rows: [{
@@ -352,7 +352,10 @@ test('T7 app renders API order and text safely, and handles retries and failures
     await elements.retry.listeners.click();
     const cell = elements['profile-routes'].children[0].children[3];
     assert.equal(cell.children.length, 0);
-    assert.equal(cell.style.backgroundColor, difficultyColor(difficultyLevel(value)));
+    const level = difficultyLevel(value);
+    assert.equal(cell.className, level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+    assert.equal(cell.attributes['aria-label'], `难度 ${level || '—'}`);
+    assert.equal(cell.title, value);
     assert.equal(cell.textContent, difficultyLevel(value) || '\u2014');
   }
   for (const failure of [

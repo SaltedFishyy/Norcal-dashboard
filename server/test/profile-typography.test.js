@@ -2,39 +2,63 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = name => readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
+test('PC-T9 volume source and ZIP header styles', async () => {
+  const css = await source('styles.css');
+  assert.match(css, /\.profile-page \.pc-metric \.pc-volume-source \{ display: block; margin-top: 4px; font-size: 14px; color: var\(--pc-muted\); white-space: nowrap; \}/);
+  assert.doesNotMatch(css, /\.profile-page \.pc-metric \.rh-trend:not\(\[hidden\]\) \+ \.pc-volume-source/);
+  assert.match(css, /\.profile-page \.pl-zips th:nth-child\(2\) \{ text-align: left; \}/);
+});
+test('PC-T8 ZIP typography and list header boundaries', async () => {
+  const css = await source('styles.css');
+  for (const rule of [
+    /\.profile-page \.profile-list-columns \{[^}]*background: var\(--pc-panel\); border-bottom: 1px solid var\(--pc-list-divider\)/,
+    /\.profile-page #profile-routes \{[^}]*scroll-snap-type: y proximity;/,
+    /\.profile-page \.profile-route \{[^}]*scroll-snap-align: start;/,
+    /\.profile-page \.pl-zips td \{ height: 56px;/,
+    /\.profile-page \.pl-zips td:first-child \{ font-size: var\(--pc-fs-section\); font-weight: 600;/,
+    /\.profile-page \.pl-zips td:nth-child\(2\) > span:first-child \{[^}]*font-size: var\(--pc-fs-row\); font-weight: 600; font-variant-numeric: tabular-nums;/,
+    /\.profile-page \.pl-zips td:nth-child\(3\), \.profile-page \.pl-zips td:nth-child\(4\) \{ font-size: var\(--pc-fs-section\);/,
+    /\.profile-page \.pl-zips \.pl-zip-bar-track \{ height: 8px; border-radius: 4px;/,
+    /\.profile-page \.pc-grade \{[^}]*width: 28px; height: 28px;/,
+    /\.profile-page \.pc-grade, [^}]*font-size: var\(--pc-fs-body\);/,
+  ]) assert.match(css, rule);
+});
+test('PC-T7 status and snapshot styles stay scoped to profile', async () => {
+  const css = await source('styles.css');
+  assert.match(css, /\.profile-page #data-status > p:not\(:empty\) \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
+  assert.match(css, /\.profile-page #data-status > p:not\(:empty\)::before \{[^}]*width: 8px; height: 8px;[^}]*#F5B544/);
+  assert.match(css, /#data-status:hover > p, \.profile-page #data-status:focus-within > p/);
+  assert.match(css, /@media \(max-width: 1280px\) \{[^}]*\.profile-page \.snapshot/);
+  assert.match(css, /\.profile-page \.profile-toolbar label \{ position: absolute; width: 1px; height: 1px;[^}]*clip: rect\(0, 0, 0, 0\)/);
+  assert.match(css, /\.profile-page \.profile-toolbar select \{ width: auto; \}/);
+});
 test('PL-T5 explicit metric classes and scheme B rules', async () => {
   const css = await source('styles.css');
-  for (const [selector, declarations] of [
-    ['.profile-route-title', ['font-size: 17px', 'font-weight: 700']],
-    ['.profile-route-owner', ['font-size: 13px']],
-    ['.profile-route-pph', ['font-size: 19px', 'font-weight: 700', 'color: #fff']],
-    ['.profile-route-pickup', ['font-size: 15px', 'font-weight: 600']],
-    ['.profile-route-difficulty', ['flex: 0 0 32px', 'line-height: 32px', 'font-size: 15px']],
-    ['.profile-sidebar', ['flex: 0 0 390px', 'width: 390px']],
-    ['.pl-metric dd', ['font-size: 30px', 'font-weight: 700']],
-    ['.pl-metric-key', ['border-top: 3px solid #2dd9c6', 'background: #0f2230']],
-  ]) {
-    const start = css.indexOf('\n.profile-page ' + selector + ' {');
-    assert.ok(start >= 0, selector);
-    const rule = css.slice(start, css.indexOf('}', start));
-    for (const declaration of declarations) assert.ok(rule.includes(declaration), selector + ': ' + declaration);
-  }
   const app = await source('app.js');
-  assert.match(app, /'PPH', 'profile-route-pph'/);
-  assert.match(app, /'件', 'profile-route-pickup'/);
-  assert.match(app, /node\('span', value, className\)/);
+  assert.doesNotMatch(app, /difficultyColor/);
+  const pc = css.split('/* PC */')[1];
+  // PC-I replaces PC-H row and grade dimensions and PC-G font sizes.
+  for (const value of ['height: 76px', 'width: 28px; height: 28px', '--pc-grade-hot: #f5b544', '--pc-fs-small: 14px', '--pc-fs-body: 15px', '--pc-fs-section: 17px', '--pc-fs-row: 19px', '--pc-fs-title: 26px', '--pc-fs-key: 52px', '--pc-list-divider: #253244', '--pc-row-text: #f1f4f8', '--pc-row-pph: #b4bfcd', '--pc-row-selected: #12302f', 'inset 3px 0 var(--pc-accent)', 'grid-template-columns: 1.25fr 1.25fr 1fr 1fr 1fr 1fr', 'table-layout: fixed', 'max-width: 1280px']) assert.ok(pc.includes(value), value);
+  assert.match(pc, /\.profile-route \{[^}]*border-bottom: 1px solid var\(--pc-list-divider\)/);
+  assert.match(pc, /\.profile-route\.zip-target-row \{[^}]*border-bottom-color: transparent; border-radius: 8px/);
+  assert.doesNotMatch(css.split('\n').filter(line => line.includes('.profile-page')).join('\n'), /13px/);
   const detail = await source('route-detail.js');
-  assert.match(detail, /if \(key === 'pickup_volume' \|\| key === 'pph'\) \{\s*card.className \+= ' pl-metric-key'/);
+  assert.doesNotMatch(detail, /difficultyColor|pl-metric-key/);
+  assert.match(pc, /font-size: var\(--pc-fs-key\)/); // PC-G replaces 56px.
+  assert.match(pc, /--pc-metric-border: #243041/);
+  // PC-I replaces PC-H's fixed list font sizes with the new scale.
+  for (const rule of [/\.profile-route-title \{[^}]*font-size: var\(--pc-fs-row\); font-weight: 600/, /\.profile-route-owner \{[^}]*var\(--pc-faint\); font-size: var\(--pc-fs-body\)/, /\.profile-route-pph \{[^}]*font-size: var\(--pc-fs-section\); font-weight: 400/, /\.profile-route:focus-visible/, /th:nth-child\(1\) \{ width: 16%/, /th:nth-child\(3\) \{ width: 12%/, /th:nth-child\(4\) \{ width: 14%/, /th:nth-child\(5\) \{ width: 12%/]) assert.match(pc, rule);
   assert.doesNotMatch(css, /\.pl-metric:nth-child|\.profile-route-values > span:(?:first|last)-child/);
+  assert.doesNotMatch(css, /\.pl-metric|\.pl-card\b|\.pl-trend-charts|\.profile-route-(?:swatch|volume|values)\b|\.profile-sort button|#detail-swatch|width:\s*52px/);
 });
-test('PL-T5 both pages share the filled switch and retain accessible headings', async () => {
+test('PC-T1a both pages share the subdued switch and retain accessible headings', async () => {
   const css = await source('styles.css');
   for (const suffix of ['', ' a', ' a[aria-current="page"]', ' a:not([aria-current]):hover']) {
     const selector = '.profile-page .page-nav' + suffix + ', .map-page .page-nav' + suffix + ' {';
     assert.equal(css.split(selector).length, 2, 'one shared rule: ' + suffix);
     const start = css.indexOf(selector), rule = css.slice(start, css.indexOf('}', start));
     if (suffix === ' a[aria-current="page"]') {
-      for (const value of ['background: #2dd9c6', 'color: #06222a', 'font-weight: 800', 'box-shadow:']) assert.ok(rule.includes(value));
+      for (const value of ['background: #1e2938', 'color: #e8ecf2', 'font-weight: 500', 'box-shadow: none']) assert.ok(rule.includes(value));
     }
   }
   for (const file of ['index.html', 'map.html']) assert.match(await source(file), /<h1 class="sr-only"[^>]*>线路(?:档案|地图)<\/h1>/);
@@ -45,12 +69,31 @@ test('PL-T5 both pages share the filled switch and retain accessible headings', 
 test('ML-T4 scheme B list values have one rule shared by both pages', async () => {
   const css = await source('styles.css');
   for (const suffix of ['title', 'owner', 'pph', 'pickup', 'difficulty']) {
-    const shared = '.map-page .map-route-' + suffix + ',\n.profile-page .profile-route-' + suffix + ' {';
-    assert.equal(css.split(shared).length, 2, suffix);
+    assert.match(css, new RegExp('\\.map-page \\.map-route-' + suffix));
   }
-  assert.ok(css.includes('.map-page .map-route, .profile-page .profile-route { min-height: 72px; padding: 9px 10px; gap: 10px; }'));
+  // PC-H separates the shared rule to keep map styling unchanged.
+  assert.ok(css.includes('.map-page .map-route { min-height: 72px; padding: 9px 10px; gap: 10px; }'));
   const panel = await source('map-panel.js');
   assert.ok(panel.includes("text('span', pph, 'map-route-pph')"));
   assert.ok(panel.includes("text('span', volume, 'map-route-pickup')"));
   assert.match(css, /\.route-labels--disabled \{ visibility: hidden; \}/);
+});
+
+test('PC-T1a profile palette, panels and toolbar use the approved dimensions', async () => {
+  const css = (await source('styles.css')).split('/* PC */')[1].split('/* ML-P2')[0];
+  // PC-G replaces the previous text, number, secondary and label colors.
+  for (const value of ['--pc-page: #111824', '--pc-panel: #161f2d', '--pc-filter: #172131', '--pc-text: #e6eaf0', '--pc-muted: #97a3b4', '--pc-faint: #8e9bae', '--pc-row-border: #1f2a3a', '--pc-divider: #2e3b52', '--pc-selected: #1e2b3c', '--pc-selected-text: #5eead4', '--pc-accent: #2dd4bf', '--pc-grade-hot: #f5b544', 'min-height: 60px', 'height: 36px', 'margin: 4px 28px 28px', 'gap: 20px', 'flex-basis: 440px', 'padding: 24px 28px']) assert.ok(css.includes(value), value);
+  assert.match(css, /\.profile-toolbar > div:not\(\[hidden\]\)/);
+});
+
+test('PC-T4 profile dot and controls retain accessible text and typography', async () => {
+  const css = await source('styles.css');
+  const overrides = css.split('/* PC-G typography overrides for the profile page. */')[1];
+  const rule = selector => overrides.split(selector + ' {')[1].split('}')[0];
+  const dot = rule('.profile-page .volume-source');
+  for (const value of ['width: 10px', 'height: 10px', 'overflow: hidden', 'white-space: nowrap', 'text-indent: 100%', 'font-size: var(--pc-fs-small)']) assert.ok(dot.includes(value), value);
+  assert.doesNotMatch(dot, /font-size:\s*0|display:\s*none|visibility:\s*hidden/);
+  assert.match(rule('.profile-page .volume-source::after'), /position: absolute/);
+  assert.match(overrides, /\.profile-page \.pl-zips th:first-child[^{}]*\{ font-weight: 400;/);
+  assert.match(overrides, /\.profile-page \.pc-trend-controls button\[aria-pressed\] \{ font-size: var\(--pc-fs-body\);/);
 });

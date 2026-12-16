@@ -20,32 +20,26 @@
         <div><label for="profile-dsp">DSP</label><select id="profile-dsp" disabled><option value="">全部 DSP</option></select></div>
         <div id="profile-date-field" hidden><label for="profile-date">日期</label><select id="profile-date" disabled></select></div>
       </div>
-      <div class="profile-toolbar-actions"><span class="snapshot">DMS 快照，非实时 · 数据更新时间 <span id="updated">—</span></span><div id="profile-data-summary" hidden></div><div id="map-data-actions"></div></div>
+      <div class="profile-toolbar-actions"><span class="snapshot" title="更新于 —"><span class="snapshot-text">更新于 <span id="updated">—</span></span></span><div id="profile-data-summary" hidden></div><div id="map-data-actions"></div></div>
     </header>
     <div class="profile-layout">
       <aside class="profile-sidebar" aria-label="线路">
-        <h2>线路 <small id="total">—</small></h2>
-        <form id="profile-zip-form"><label for="profile-zip" class="sr-only">搜索线路编号或邮编</label><input id="profile-zip" placeholder="搜索线路编号或邮编" autocomplete="off"><button type="submit">搜索</button></form>
+        <div class="profile-list-heading"><h2><span id="profile-list-title">线路</span> <small id="total">—</small></h2><select id="profile-sort" aria-label="排序" title="首票价格 0–1(lb) / Quotation for the First Parcel 0–1(lb)"><option value="name">线路名</option><option value="pickup_volume:desc">总单量 多→少</option><option value="pickup_volume:asc">总单量 少→多</option><option value="pph:desc">PPH 高→低</option><option value="pph:asc">PPH 低→高</option><option value="price:desc">首票价格 高→低</option><option value="price:asc">首票价格 低→高</option><option value="route_difficulty:desc">难度 难→易</option><option value="route_difficulty:asc">难度 易→难</option></select></div>
+        <form id="profile-zip-form"><label for="profile-zip" class="sr-only">搜索线路或 ZIP</label><input id="profile-zip" placeholder="搜索线路或 ZIP" autocomplete="off"><button type="submit" aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg></button></form>
         <div id="profile-zip-result" role="status" aria-live="polite"></div>
-        <div class="profile-sort" role="group" aria-label="线路排序">
-          <button id="sort-name" type="button" aria-pressed="true">线路名<span aria-hidden="true"></span></button>
-          <button id="sort-pickup_volume" type="button" aria-pressed="false">总单量<span aria-hidden="true"></span></button>
-          <button id="sort-pph" type="button" aria-pressed="false">PPH<span aria-hidden="true"></span></button>
-          <button id="sort-price" type="button" aria-pressed="false" title="首票价格 0–1(lb) / Quotation for the First Parcel 0–1(lb)">首票价格<span aria-hidden="true"></span></button>
-          <button id="sort-route_difficulty" type="button" aria-pressed="false">难度<span aria-hidden="true"></span></button>
-        </div>
         <section id="profiles" aria-label="线路列表" aria-busy="true">
           <div class="status" role="status" aria-live="polite"><p id="message">加载中…</p><button id="retry" type="button" hidden>重试</button></div>
+          <div class="profile-list-columns" aria-hidden="true"><span>线路</span><span>总单量</span><span>PPH</span><span>难度级</span></div>
           <div id="profile-routes"></div>
         </section>
       </aside>
       <div class="profile-detail-pane">
         <div class="profile-banners">
-          <section id="data-status" class="data-status" aria-label="数据状态"></section>
+          <section id="data-status" class="data-status" aria-label="数据状态" tabindex="0"></section>
           <div id="profile-date-notice" class="view-date-notice" hidden><span id="profile-date-text"></span> · <button id="profile-date-latest" type="button">回到最新</button> · 首票价格为当前报价</div>
         </div>
         <section id="route-detail" aria-labelledby="detail-title">
-          <div class="detail-heading pl-heading"><span id="detail-swatch" aria-hidden="true"></span><h2 id="detail-title">线路详情</h2><span id="detail-difficulty"></span><p id="detail-summary"></p></div>
+          <div class="detail-heading pl-heading"><h2 id="detail-title">线路详情</h2><p id="detail-summary"></p></div>
           <div id="detail-content" aria-live="polite"></div>
         </section>
       </div>

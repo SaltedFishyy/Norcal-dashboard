@@ -23,9 +23,8 @@ const descendants = node => [node, ...node.children.flatMap(descendants)];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const reply = (data, status = 200) => ({ status, json: async () => data });
 
-test('PL list renders shared colors, prices, volume ratios and retains or falls back selection', async t => {
+test('PL list renders four columns and retains or falls back selection', async t => {
   const f = await fixture(t);
-  const { routeColor } = await import('../../web/route-colors.js');
   f.state.rows = [
     { route_id: 2, route_name: 'Alpha', dsp_name: 'A', postal_codes: ['00123'], pickup_volume: 20, pph: 12.5, route_difficulty: 'B级 中', quoted_zip_count: 1, current_first_0_1lb_price_min: 1.75, current_first_0_1lb_price_max: 1.75 },
     { route_id: 3, route_name: 'Beta', dsp_name: 'B', postal_codes: ['00987'], pickup_volume: 10, route_difficulty: 'S级 极难' },
@@ -35,20 +34,25 @@ test('PL list renders shared colors, prices, volume ratios and retains or falls 
   const selected = () => list().filter(row => row.attributes['aria-pressed'] === 'true').map(row => row.attributes['data-route-id']);
   assert.deepEqual(selected(), ['2']);
   assert.equal(list()[0].tag, 'button');
-  assert.equal(list()[0].children[0].style.backgroundColor, routeColor(2));
-  assert.equal(list()[0].children[1].textContent, 'AlphaA · 1 ZIP · $1.75');
-  assert.equal(list()[0].children[2].textContent, '12.50PPH20件');
+  assert.equal(list()[0].children.length, 4);
+  assert.equal(list()[0].children[0].textContent, 'AlphaA，1 个 ZIP');
+  assert.equal(list()[0].children[1].textContent, '20');
+  assert.equal(list()[0].children[2].textContent, '12.50');
   assert.equal(list()[0].children[3].textContent, 'B');
-  assert.equal(list()[0].children[4].style.width, '100%');
-  assert.equal(list()[1].children[4].style.width, '50%');
+  assert.equal(list()[0].children[3].className, 'pc-grade');
+  assert.equal(list()[0].children[3].attributes['aria-label'], '难度 B');
+  assert.equal(list()[0].children[3].title, 'B级 中');
+  assert.equal(list()[1].children[3].className, 'pc-grade pc-grade-hot');
+  assert.doesNotMatch(list()[0].textContent, /\$|PPH|件/);
+  assert.ok(!descendants(list()[0]).some(node => /swatch|profile-route-volume/.test(node.className)));
   await list()[1].listeners.click(); assert.deepEqual(selected(), ['3']);
-  f.e['sort-pickup_volume'].listeners.click(); assert.deepEqual(selected(), ['3']);
+  f.sort('pickup_volume:desc'); assert.deepEqual(selected(), ['3']);
   assert.deepEqual(list()[1].scrolled, { block: 'nearest' });
-  f.e['sort-route_difficulty'].listeners.click(); assert.equal(list()[0].attributes['data-route-id'], '3');
-  assert.equal(f.e['sort-route_difficulty'].attributes['aria-pressed'], 'true');
-  f.e['sort-name'].listeners.click(); assert.deepEqual(list().map(row => row.attributes['data-route-id']), ['2', '3']);
+  f.sort('route_difficulty:desc'); assert.equal(list()[0].attributes['data-route-id'], '3');
+  assert.equal(f.e['profile-sort'].value, 'route_difficulty:desc');
+  f.sort('name'); assert.deepEqual(list().map(row => row.attributes['data-route-id']), ['2', '3']);
   const filter = value => { f.e['profile-zip'].value = value; f.e['profile-zip'].listeners.input(); };
-  filter('be'); assert.deepEqual(selected(), ['3']); assert.equal(list()[0].children[4].style.width, '100%');
+  filter('be'); assert.deepEqual(selected(), ['3']); assert.equal(list()[0].children[1].textContent, '10');
   filter('001'); assert.deepEqual(selected(), ['2']);
   filter('missing'); assert.equal(list().length, 1); assert.equal(list()[0].textContent, '没有匹配的线路');
   filter('Beta'); await f.submit();
@@ -104,13 +108,13 @@ test('PL empty local or DSP filters preserve detail and distinguish an empty sta
 
 test('PL page has persistent containers and scoped viewport/list CSS', async () => {
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-  for (const name of ['profile-topbar', 'profile-layout', 'profile-sidebar', 'profile-sort', 'profile-detail-pane', 'profile-banners']) assert.ok(html.includes(`class="${name}"`));
+  for (const name of ['profile-topbar', 'profile-layout', 'profile-sidebar', 'profile-list-columns', 'profile-detail-pane', 'profile-banners']) assert.ok(html.includes(`class="${name}"`));
   assert.match(html, /<section id="route-detail"/);
   assert.doesNotMatch(html, /<dialog|<table|id="rows"|id="table-container"|id="detail-close"/);
   const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\/\* PL \*\//);
   assert.match(css, /\.profile-page \{[^}]*height: 100vh; height: 100dvh; overflow: hidden/);
-  assert.match(css, /\.profile-page \.profile-sidebar \{[^}]*flex: 0 0 390px/);
+  assert.match(css, /\.profile-page \.profile-sidebar \{[^}]*flex-basis: 440px/);
   assert.match(css, /\.profile-page #profile-routes \{[^}]*flex: 1; min-height: 0; overflow-y: auto/);
   assert.match(css, /\.profile-page \.profile-detail-pane \{[^}]*min-width: 0;[^}]*overflow-y: auto/);
 });
@@ -123,7 +127,7 @@ test('PL narrow scrolling follows row clicks only and respects reduced motion', 
   reduced = true;
   await click(); assert.deepEqual(f.e.pane.scrolled, { block: 'start', behavior: 'instant' });
   delete f.e.pane.scrolled;
-  f.e['sort-pickup_volume'].listeners.click();
+  f.sort('pickup_volume:desc');
   f.e['profile-zip'].value = 'Mock'; f.e['profile-zip'].listeners.input();
   await f.submit();
   assert.equal(f.e.pane.scrolled, undefined, 'sort, filter and ZIP selection must not scroll the page');
@@ -137,11 +141,12 @@ test('PL narrow scrolling follows row clicks only and respects reduced motion', 
 
 test('PL narrow CSS and banners retain contained scrolling after legacy cleanup', async () => {
   const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
-  const narrow = css.slice(css.lastIndexOf('@media (max-width: 750px)'));
+  const narrow = css.slice(css.indexOf('@media (max-width: 750px)', css.indexOf('/* PL */')), css.indexOf('/* PC */'));
   assert.match(narrow, /\.profile-page \{[^}]*height: auto;[^}]*overflow: visible/);
   assert.match(narrow, /#profile-routes \{[^}]*max-height: 60vh; max-height: 60dvh/);
-  assert.match(narrow, /\.pl-metrics \{[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(narrow, /\.pl-trend-charts \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  // PC-H replaces the nested secondary grid with a responsive six-item grid.
+  assert.match(css, /\.pc-metrics \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.pl-overview-trend \.pl-chart-container \{[^}]*min-height: 140px/);
   assert.match(narrow, /\.profile-detail-pane \{[^}]*min-height: 100vh; min-height: 100dvh/, 'short/loading detail can still align with the viewport top');
   assert.match(css, /#profile-date-notice \{[^}]*font-size: var\(--fs-14\); border: 0/);
   assert.match(css, /#profile-date-latest \{[^}]*font-size: inherit; padding: 2px 6px/);
@@ -193,16 +198,13 @@ async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_
   globalThis.location = { search, href: 'http://localhost/' + search };
   globalThis.history = { replaceState: (_, __, href) => { globalThis.location.href = href; globalThis.location.search = new URL(href).search; } };
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
-  const ids = ['updated', 'total', 'profile-routes', 'message', 'retry', 'profiles', 'profile-station', 'profile-district', 'profile-dsp', 'profile-zip-form', 'profile-zip', 'profile-zip-result', 'route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary'];
+  const ids = ['updated', 'total', 'profile-list-title', 'profile-list-columns', 'profile-routes', 'message', 'retry', 'profiles', 'profile-station', 'profile-district', 'profile-dsp', 'profile-zip-form', 'profile-zip', 'profile-zip-result', 'route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary'];
   ids.push('profile-date', 'profile-date-field', 'profile-date-notice', 'profile-date-text', 'profile-date-latest');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
-  for (const key of ['name', 'pickup_volume', 'pph', 'price', 'route_difficulty']) {
-    const th = new Element('th'), control = new Element('button');
-    control.append(new Element('span')); control.parentNode = th; th.append(control); e['sort-' + key] = control;
-  }
+  e['profile-sort'] = new Element('select'); e['profile-sort'].value = 'name';
   const button = new Element('button'); e['profile-zip-form'].append(button);
   e.pane = new Element();
-  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : null, createElement: tag => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
+  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
   const saved = [], calls = [];
   globalThis.localStorage = { getItem: () => null, setItem: (key, value) => saved.push({ key, value: JSON.parse(value) }) };
   const districts = ['first', 'second', 'unassigned'].map((id, i) => ({ id, name_zh: id, stations: [{ code: ['MOCKA', 'MOCKB', 'MOCKC'][i], has_snapshot: true }] }));
@@ -220,8 +222,37 @@ async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_
   };
   await import(`../../web/app.js?pz1=${++counter}`); await tick();
   const submit = async (value = '00123') => { e['profile-zip'].value = value; return e['profile-zip-form'].listeners.submit({ preventDefault() {} }); };
-  return { e, state, calls, saved, button, submit, result: () => e['profile-zip-result'].textContent };
+  const sort = value => { e['profile-sort'].value = value; e['profile-sort'].listeners.change(); };
+  return { e, state, calls, saved, button, submit, sort, result: () => e['profile-zip-result'].textContent };
 }
+
+test('PC-T11 dated empty state selects the nearest earlier day and preserves latest retry', async t => {
+  const f = await fixture(t, '?date=2026-12-15', { days: [
+    { day: '2026-12-13', has_data: true }, { day: '2026-12-14', has_data: true },
+    { day: '2026-12-15', has_data: false }, { day: '2026-12-16', has_data: true },
+  ] });
+  f.state.profile = url => url.includes('date=2026-12-15') ? reply({ empty: true, total: 0, rows: [] }) : reply({ total: 0, rows: [] });
+  await f.e.retry.listeners.click();
+  let box = f.e['detail-content'].children[0];
+  assert.deepEqual(box.children.map(child => child.textContent), ['12/15 没有数据', '最近有数据的是 12/14', '查看 12/14']);
+  assert.equal(f.e.retry.hidden, true); assert.equal(f.e['profile-list-columns'].hidden, true);
+  assert.equal(f.e['detail-title'].hidden, true); assert.equal(f.e.total.textContent, '0 条');
+  await box.children[2].listeners.click();
+  assert.match(globalThis.location.search, /date=2026-12-14/);
+  assert.equal(f.e['profile-date'].value, '2026-12-14');
+  assert.equal(f.e['detail-title'].hidden, false); assert.equal(f.e['profile-list-columns'].hidden, false);
+  await f.e['profile-date-latest'].listeners.click();
+  assert.equal(f.e.retry.hidden, false);
+  f.state.profile = () => reply({ error: 'internal_error' }, 500);
+  await f.e.retry.listeners.click(); assert.equal(f.e.retry.hidden, false);
+});
+
+test('PC-T11 dated empty state without earlier data has no button', async t => {
+  const f = await fixture(t, '?date=2026-12-15', { days: [{ day: '2026-12-16', has_data: true }] });
+  f.state.profile = () => reply({ empty: true, total: 0, rows: [] });
+  await f.e.retry.listeners.click();
+  assert.deepEqual(f.e['detail-content'].children[0].children.map(child => child.textContent), ['12/15 没有数据', '这个站点在此之前没有数据']);
+});
 
 test('PD1 options, filtering before sorting, totals, source preservation and selection retention', async t => {
   const f = await fixture(t), select = f.e['profile-dsp'];
@@ -243,8 +274,8 @@ test('PD1 options, filtering before sorting, totals, source preservation and sel
   select.value = 'Z'; select.listeners.change();
   const order = () => f.e['profile-routes'].children.map(row => row.attributes['data-route-id']);
   assert.deepEqual(order(), ['1', '3']); assert.equal(f.e.total.textContent, '2 / 5 \u6761');
-  f.e['sort-pickup_volume'].listeners.click(); assert.deepEqual(order(), ['3', '1']);
-  f.e['sort-pickup_volume'].listeners.click(); assert.deepEqual(order(), ['1', '3']);
+  f.sort('pickup_volume:desc'); assert.deepEqual(order(), ['3', '1']);
+  f.sort('pickup_volume:asc'); assert.deepEqual(order(), ['1', '3']);
   select.value = ''; select.listeners.change(); assert.deepEqual(order(), ['1', '2', '3', '4', '5']);
   assert.deepEqual(f.state.rows, before);
   select.value = 'Z'; select.listeners.change();
@@ -317,7 +348,7 @@ test('NAV1 shared navigation, active state and larger click targets', async () =
   assert.match(css, /\.page-nav a\[aria-current="page"\]/);
   assert.match(css, /\.page-nav a:focus-visible/);
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<form id="profile-zip-form">.*<button type="submit">搜索<\/button><\/form>/);
+  assert.match(html, /<form id="profile-zip-form">.*<button type="submit" aria-label="搜索">.*<\/button><\/form>/);
 });
 
 test('PZ1 form validation never requests invalid ZIPs; pending query disables submit', async t => {
@@ -424,27 +455,30 @@ test('PZ1 latest covered query waits for an already loading target station', asy
   const f = await fixture(t);
   f.state.rows = [{ route_id: 2, route_name: 'Target', pickup_volume: 0, pph: 5 }, { route_id: 3, route_name: 'Other', pickup_volume: 10, pph: 1 }];
   await f.e['profile-station'].listeners.change();
-  const volume = f.e['sort-pickup_volume'], pph = f.e['sort-pph'];
+  const select = f.e['profile-sort'];
   const order = () => f.e['profile-routes'].children.map(row => row.attributes['data-route-id']);
   const initial = f.calls.length, writes = f.saved.length;
-  assert.equal(volume.attributes['aria-pressed'], 'false');
-  volume.listeners.click(); assert.deepEqual(order(), ['3', '2']); assert.equal(volume.attributes['aria-pressed'], 'true');
-  volume.listeners.click(); assert.deepEqual(order(), ['2', '3']); assert.equal(volume.querySelector('span').textContent, '↑');
-  volume.listeners.click(); assert.deepEqual(order(), ['2', '3']); assert.equal(volume.attributes['aria-pressed'], 'false');
-  volume.listeners.click(); pph.listeners.click(); assert.equal(volume.attributes['aria-pressed'], 'false'); assert.equal(pph.attributes['aria-pressed'], 'true');
+  assert.equal(select.value, 'name');
+  f.sort('pickup_volume:desc'); assert.deepEqual(order(), ['3', '2']); assert.equal(select.value, 'pickup_volume:desc');
+  f.sort('pickup_volume:asc'); assert.deepEqual(order(), ['2', '3']);
+  f.sort('name'); assert.deepEqual(order(), ['2', '3']);
+  f.sort('pickup_volume:desc'); f.sort('pph:desc'); assert.deepEqual(order(), ['2', '3']); assert.equal(select.value, 'pph:desc');
   assert.equal(f.calls.length, initial); assert.equal(f.saved.length, writes);
-  volume.listeners.click();
+  f.sort('pickup_volume:desc');
   await f.e['profile-station'].listeners.change(); assert.deepEqual(order(), ['3', '2']);
   f.e['profile-district'].value = 'second'; await f.e['profile-district'].listeners.change(); assert.deepEqual(order(), ['3', '2']);
   f.e['profile-district'].value = 'first'; await f.e['profile-district'].listeners.change();
   await f.submit(); assert.deepEqual(order(), ['3', '2']);
-  assert.equal(f.e['profile-routes'].children[1].className, 'profile-route zip-target-row'); assert.equal(volume.attributes['aria-pressed'], 'true');
+  assert.equal(f.e['profile-routes'].children[1].className, 'profile-route zip-target-row'); assert.equal(select.value, 'pickup_volume:desc');
 
 });
 
-test('PS1 fresh page defaults to API order with the name button active', async t => {
+test('PS1 fresh page defaults to API order with the name option active', async t => {
   const f = await fixture(t);
-  for (const key of ['name', 'pickup_volume', 'pph', 'price', 'route_difficulty']) assert.equal(f.e['sort-' + key].attributes['aria-pressed'], String(key === 'name'));
+  assert.equal(f.e['profile-sort'].value, 'name');
+  const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
+  const options = [...html.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)].filter(([, value]) => value === 'name' || value.includes(':'));
+  assert.deepEqual(options.map(([, value]) => value), ['name', 'pickup_volume:desc', 'pickup_volume:asc', 'pph:desc', 'pph:asc', 'price:desc', 'price:asc', 'route_difficulty:desc', 'route_difficulty:asc']);
 });
 
 test('RM13c profile presentation retains metric values and filter totals', async t => {
@@ -461,7 +495,7 @@ test('RM13c profile presentation retains metric values and filter totals', async
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /href="\/" aria-current="page">线路档案/);
   assert.match(html, /id="profile-data-summary"/);
-  assert.equal((html.match(/id="sort-/g) || []).length, 5);
+  assert.match(html, /<select id="profile-sort" aria-label="排序"/);
   const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
-  assert.ok(css.includes('.profile-sort button[aria-pressed="true"]'));
+  assert.ok(css.includes('.profile-page #profile-sort'));
 });

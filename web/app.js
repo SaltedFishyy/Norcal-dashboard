@@ -1,12 +1,13 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
-import { difficultyColor, difficultyLevel } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, formatPriceRange, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume } from './format.js';
-import { routeColor } from './route-colors.js';
+import { difficultyLevel } from './difficulty.js';
+import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
 
 const updated = document.getElementById('updated');
+const snapshot = updated.closest?.('.snapshot');
 const total = document.getElementById('total');
+const listTitle = document.getElementById('profile-list-title');
 const rows = document.getElementById('profile-routes');
 const message = document.getElementById('message');
 const retry = document.getElementById('retry');
@@ -18,13 +19,14 @@ const dateSelect = document.getElementById('profile-date');
 const dateField = document.getElementById('profile-date-field');
 let viewDate = readViewDate(globalThis.location?.search || '');
 let daysSequence = 0;
+let snapshotDays = [];
 function updateDateView() {
   syncNavLinks(document, viewDate);
   const notice = document.getElementById('profile-date-notice');
   if (notice) notice.hidden = !viewDate;
   const text = document.getElementById('profile-date-text');
   if (text) text.textContent = viewDate ? `正在查看 ${formatViewDate(viewDate)} 的数据` : '';
-  const price = document.getElementById('sort-price');
+  const price = document.getElementById('profile-sort');
   if (price) price.title = '首票价格 0–1(lb) / Quotation for the First Parcel 0–1(lb)' + (viewDate ? ' · 当前报价' : '');
 }
 function setViewDate(date) {
@@ -35,6 +37,7 @@ function setViewDate(date) {
 async function loadDays() {
   if (!dateSelect) return;
   const current = ++daysSequence;
+  snapshotDays = [];
   dateSelect.disabled = true; dateField.hidden = true;
   if (!selected.station) return;
   try {
@@ -42,6 +45,8 @@ async function loadDays() {
     const data = await response.json();
     if (current !== daysSequence) return;
     if (response.status !== 200 || data.available === false || !Array.isArray(data.days)) throw Error('unavailable');
+    snapshotDays = data.days;
+    if (viewDate && renderedData?.empty === true) showEmptyDate();
     const options = dateOptions(data.days);
     if (viewDate && !options.some(item => item.value === viewDate)) options.push(dateOptions([{ day: viewDate, has_data: false }])[1]);
     dateSelect.replaceChildren();
@@ -72,24 +77,14 @@ const zipInput = document.getElementById('profile-zip');
 const zipResult = document.getElementById('profile-zip-result');
 const zipButton = zipForm?.querySelector('button');
 let sort = { key: null, dir: 'desc' };
-const sortControls = [null, 'pickup_volume', 'pph', 'price', 'route_difficulty'].map(key => ({ key, button: document.getElementById('sort-' + (key || 'name')) }));
-function updateSortHeaders() {
-  for (const { key, button } of sortControls) {
-    if (!button) continue;
-    const active = sort.key === key;
-    button.setAttribute('aria-pressed', String(active));
-    button.className = active ? 'sort-button active' : 'sort-button';
-    button.querySelector('span').textContent = active && key ? (sort.dir === 'desc' ? '↓' : '↑') : '';
-  }
-}
-for (const { key, button } of sortControls) button?.addEventListener('click', () => {
-  sort = sort.key !== key ? { key, dir: 'desc' } : sort.dir === 'desc' ? { key, dir: 'asc' } : { key: null, dir: 'desc' };
-  updateSortHeaders();
+const sortSelect = document.getElementById('profile-sort');
+sortSelect?.addEventListener('change', () => {
+  const [key, dir] = sortSelect.value.split(':');
+  sort = key === 'name' ? { key: null, dir: 'desc' } : { key, dir };
   if (renderedData) {
     render(pageState({ status: 200, data: renderedData }), renderedData);
   }
 });
-updateSortHeaders();
 function node(tag, text, className) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -122,21 +117,30 @@ zipInput?.addEventListener('input', () => {
 });
 
 function render(result, data) {
+  const emptyDate = Boolean(viewDate && data?.empty === true);
+  const columns = document.querySelector?.('.profile-list-columns');
+  if (columns) columns.hidden = emptyDate;
+  const title = document.getElementById('detail-title');
+  if (title) title.hidden = emptyDate;
+  if (listTitle) listTitle.textContent = stationSelect.value ? `${stationSelect.value} 线路` : '线路';
   if (dspSelect) dspSelect.disabled = true;
   message.textContent = viewDate && data?.empty === true ? '该日无数据' : result.message;
   profiles.setAttribute('aria-busy', String(result.state === 'loading'));
-  retry.hidden = result.state !== 'error' && result.state !== 'empty';
+  retry.hidden = result.state !== 'error' && !(result.state === 'empty' && !viewDate);
   rows.replaceChildren();
   renderedData = undefined; renderedRows = new Map();
-  updated.textContent = '—';
+  updated.textContent = result.state === 'loading' ? '加载中…' : '—';
+  if (snapshot) snapshot.title = `更新于 ${updated.textContent}`;
   updated.removeAttribute('title');
   total.textContent = '—';
   if (result.state !== 'success') {
     selectedRoute = null; highlightedRoute = null;
     clearRouteDetail(message.textContent);
+    if (emptyDate) showEmptyDate();
     if (!(result.state === 'empty' && data?.rows)) return;
   }
   updated.textContent = formatUpdated(data.fetched_at);
+  if (snapshot) snapshot.title = `更新于 ${updated.textContent}`;
   if (updated.textContent !== '—') updated.title = data.fetched_at;
   const options = dspOptions(data.rows);
   if (!options.includes(dsp)) dsp = null;
@@ -156,27 +160,20 @@ function render(result, data) {
   renderedData = data;
   if (result.state !== 'success') return;
   const fragment = document.createDocumentFragment();
-  const maxVolume = Math.max(0, ...visibleRows.map(row => Number.isFinite(routeVolume(row)) ? routeVolume(row) : 0));
   for (const row of sortRows(visibleRows, sort)) {
-    const id = String(row.route_id), color = routeColor(row.route_id);
+    const id = String(row.route_id);
     const button = node('button', undefined, 'profile-route'); button.type = 'button';
     button.setAttribute('data-route-id', id);
-    const swatch = node('span', undefined, 'profile-route-swatch'); swatch.style.backgroundColor = color;
     const info = node('span', undefined, 'profile-route-info');
-    const owner = [formatValue(row.dsp_name), `${formatNumber(Array.isArray(row.postal_codes) ? row.postal_codes.length : null)} ZIP`];
-    if (row.quoted_zip_count > 0) owner.push(formatPriceRange(row.current_first_0_1lb_price_min, row.current_first_0_1lb_price_max));
-    info.append(node('strong', formatValue(row.route_name), 'profile-route-title'), node('small', owner.join(' · '), 'profile-route-owner'));
-    const values = node('span', undefined, 'profile-route-values');
-    for (const [value, label, className] of [[formatNumber(row.pph, 2, 2), 'PPH', 'profile-route-pph'], [formatNumber(routeVolume(row), 0, 0), '件', 'profile-route-pickup']]) {
-      const metric = node('span', value, className); if (className === 'profile-route-pickup') decorateVolume(metric, routeVolume(row), row.total_volume_source, row.total_volume_report_date); metric.append(node('small', label)); values.append(metric);
-    }
-    const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', 'profile-route-difficulty');
-    badge.style.backgroundColor = difficultyColor(level); badge.style.color = ['B', 'D', null].includes(level) ? '#0f172a' : '#ffffff';
+    const owner = `${formatValue(row.dsp_name)}，${formatNumber(Array.isArray(row.postal_codes) ? row.postal_codes.length : null)} 个 ZIP`;
+    info.append(node('strong', formatValue(row.route_name), 'profile-route-title'), node('small', owner, 'profile-route-owner'));
+    const volume = node('span', formatNumber(routeVolume(row), 0, 0), 'profile-route-pickup');
+    decorateVolume(volume, routeVolume(row), row.total_volume_source, row.total_volume_report_date);
+    const pph = node('span', formatNumber(row.pph, 2, 2), 'profile-route-pph');
+    const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
     badge.title = formatValue(row.route_difficulty);
-    const bar = node('span', undefined, 'profile-route-volume'); bar.setAttribute('aria-hidden', 'true');
-    bar.style.width = `${maxVolume > 0 && Number.isFinite(routeVolume(row)) ? Math.max(0, routeVolume(row)) / maxVolume * 100 : 0}%`;
-    bar.style.backgroundColor = color;
-    button.append(swatch, info, values, badge, bar);
+    badge.setAttribute('aria-label', `难度 ${level || '—'}`);
+    button.append(info, volume, pph, badge);
     if (id === highlightedRoute) button.className += ' zip-target-row';
     renderedRows.set(id, { row, button });
     button.addEventListener('click', () => {
@@ -195,6 +192,20 @@ function render(result, data) {
   if (renderedRows.size) selectRoute(renderedRows.has(selectedRoute) ? selectedRoute : renderedRows.keys().next().value);
   else rows.append(node('p', profileText.noMatchingRoutes));
 
+}
+
+function showEmptyDate() {
+  const earlier = snapshotDays.filter(item => item.has_data && item.day < viewDate)
+    .map(item => item.day).sort().at(-1);
+  const content = document.getElementById('detail-content');
+  const box = node('div', undefined, 'profile-empty-date');
+  box.append(node('p', `${formatViewDate(viewDate)} 没有数据`, 'profile-empty-date-main'));
+  box.append(node('p', earlier ? `最近有数据的是 ${formatViewDate(earlier)}` : '这个站点在此之前没有数据', 'profile-empty-date-secondary'));
+  if (earlier) {
+    const button = node('button', `查看 ${formatViewDate(earlier)}`);
+    button.type = 'button'; button.addEventListener('click', () => changeDate(earlier)); box.append(button);
+  }
+  content.replaceChildren(box);
 }
 
 function load() {
