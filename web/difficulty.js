@@ -8,5 +8,7 @@ export const DIFFICULTY_COLORS = Object.freeze({
 });
 
 export const difficultyLevel = text => typeof text === 'string' ? levels.get(text.trim()) ?? null : null;
+export const gradeClass = level => ['S', 'A', 'B', 'C', 'D'].includes(level)
+  ? `pc-grade pc-grade-${level.toLowerCase()}` : 'pc-grade-empty';
 export const difficultyColor = level => Object.hasOwn(DIFFICULTY_COLORS, level)
   ? DIFFICULTY_COLORS[level] : DIFFICULTY_COLORS.unknown;

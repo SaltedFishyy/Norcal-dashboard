@@ -1218,7 +1218,7 @@ test('RM5 modal uses shared five colors for system route and ZIP difficulties an
     rows.forEach((row, i) => {
       const badge = row.children[4].children[0], level = difficultyLevel(words[i]);
       assert.equal(badge.textContent, level || '—');
-      assert.equal(badge.className, level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+      assert.equal(badge.className, level ? `pc-grade pc-grade-${level.toLowerCase()}` : 'pc-grade-empty');
       if (level) { assert.equal(badge.attributes['aria-label'], `难度 ${level}`); assert.equal(badge.title, words[i]); }
     });
   }

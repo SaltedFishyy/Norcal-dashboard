@@ -1,6 +1,6 @@
 import { apiUrl, formatViewDate, pacificToday } from './date-view.js';
 import { openPriceDetail } from './price-detail.js';
-import { difficultyLevel } from './difficulty.js';
+import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume } from './format.js';
 
 let sequence = 0;
@@ -106,7 +106,7 @@ function renderDetail(content, data, highlightZip, heading) {
       const td = element('td');
       if (kind === 'difficulty') {
         const level = difficultyLevel(zip[field]);
-        const badge = element('span', level || '—', level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+        const badge = element('span', level || '—', gradeClass(level));
         if (level) { badge.setAttribute('aria-label', `难度 ${level}`); badge.title = String(zip[field]); }
         td.append(badge);
       } else if (kind === 'share') {

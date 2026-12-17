@@ -845,8 +845,9 @@ test('RM6 compact ZIP fields, badges, safe four-row tooltips and shared clear bu
   const nodes = e['map-selection'].children;
   assert.equal(nodes[0].children[0].textContent, '00002');
   assert.deepEqual(nodes[1].children.map(row => row.children.map(n => n.textContent)), [['熟手 PPH', '0.00'], ['总单量', '1,234'], ['DSP', '<Mock DSP>'], ['ZIP 难度', 'A级 难'], ['首票价格', '—']]);
-  assert.deepEqual(nodes[2].children.map(row => row.children.map(n => n.textContent)), [['站点', 'MOCKA']]);
-  assert.equal(nodes[1].children[3].children[1].style.backgroundColor, '#dc2626');
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[1].children[3].children[1].className, 'difficulty system-difficulty pc-grade-a');
+  assert.equal(nodes[1].children[3].children[1].style.backgroundColor, undefined);
   assert.doesNotMatch(allText(e['map-selection']), /地图已定位|DMS 无数据|该 ZIP 不在线路详情/);
   e['map-clear'].listeners.click(); assert.equal(e['map-zip-panel'].hidden, true); assert.equal(e['map-summary-panel'].hidden, true);
   groups[0].layers[1].listeners.click({});
@@ -1420,9 +1421,9 @@ test('MVR-T3 sidebar search does not change route legend count', async () => {
 
 test('MVR-T3 legend CSS scopes the translucent panel and compacts states on narrow screens', async () => {
   const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* MVR */')[1];
-  assert.match(css, /background: rgba\(10,16,30,\.86\)/);
-  assert.match(css, /border: 1px solid rgba\(255,255,255,\.12\)/);
-  assert.match(css, /backdrop-filter: blur\(4px\)/);
+  assert.match(css, /background: rgba\(22,31,45,\.96\)/);
+  assert.match(css, /border: 1px solid #243041/);
+  assert.match(css, /box-shadow: 0 8px 24px rgba\(0,0,0,\.35\)/);
   assert.match(css, /max-width: calc\(100vw - 64px\)/);
   assert.match(css, /width: 18px; height: 12px;[^}]*background: #f5f3f0; border: 1px solid rgba\(0,0,0,\.12\); border-radius: 3px/);
   assert.match(css, /width: 10px; height: 10px; border-radius: 50%/);
@@ -1938,7 +1939,6 @@ test('ML-T1 count follows rendered routes through search, DSP and clear', async 
 
 test('ML-T2 rows show metrics, missing values and contrasting difficulty badges in every mode', async () => {
   const { createMapPanel } = await import('../../web/map-panel.js');
-  const { difficultyColor } = await import('../../web/difficulty.js');
   const { modeColor } = await import('../../web/map-state.js');
   const { doc, elements: e } = await fixture();
   const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
@@ -1948,10 +1948,6 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
     dsp_name: i === 5 ? null : 'S-AAA', route_difficulty: level, zip_count: 3,
     pph: i === 5 ? null : 12.5, total_volume: i === 5 ? null : 12345, pickup_volume: i === 5 ? null : 12345 }));
   panel.render(data, { focusStation: data.routes[0].station });
-  const luminance = hex => {
-    const rgb = hex.slice(1).match(/../g).map(v => parseInt(v, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
-    return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-  };
   for (const mode of ['route', 'station', 'dsp', 'difficulty']) {
     panel.setColorMode(mode);
     const rows = e['map-routes'].children.filter(n => n.className === 'map-route');
@@ -1959,9 +1955,8 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
       const i = Number(row.children[1].children[0].textContent.slice(-1));
       const badge = row.children[3], level = ['S', 'A', 'B', 'C', 'D', null][i];
       assert.equal(badge.textContent, level || '—');
-      assert.equal(badge.style.backgroundColor, difficultyColor(level));
-      const l = [luminance(badge.style.backgroundColor), luminance(badge.style.color)].sort((a,b) => b-a);
-      assert.ok((l[0] + .05) / (l[1] + .05) >= 4.5);
+      assert.equal(badge.className, `map-route-difficulty ${level ? `pc-grade pc-grade-${level.toLowerCase()}` : 'pc-grade-empty'}`);
+      assert.equal(badge.style.backgroundColor, undefined);
       assert.equal(row.children[0].style.backgroundColor, modeColor(data.routes[i], mode));
       assert.equal(row.children[1].children[1].textContent, (i === 5 ? '—' : 'S-AAA') + ' · 3 ZIP');
       assert.equal(allText(row.children[2]).replaceAll(' ', ''), i === 5 ? '—PPH—件' : '12.50PPH12,345件');
@@ -2038,10 +2033,10 @@ test('ML-T3 coverage label uses default before loading and for zero total', asyn
 
 test('ML-T3 floating panels use compact typography without changing difficulty badges', async () => {
   const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* ML:')[1];
-  assert.match(css, /\.map-page \.map-detail-card h2, \.map-page #map-coverage-panel h2 \{ font-size: 16px; font-weight: 600;/);
+  assert.match(css, /\.map-page \.map-detail-card h2, \.map-page #map-coverage-panel h2 \{ font-size: 14px; font-weight: 400;/);
   assert.match(css, /\.map-page #map-coverage-panel #map-coverage \{ font-size: 22px;/);
-  assert.match(css, /\.map-page \.map-detail-card \.map-zip-number \{ font-size: 22px;/);
-  assert.match(css, /\.map-page \.map-detail-card \.map-summary-metrics dd:not\(\.difficulty\), \.map-page \.map-detail-card \.map-zip-metrics dd:not\(\.difficulty\) \{ font-size: 16px;/);
+  assert.match(css, /\.map-page \.map-detail-card \.map-zip-number \{ font-size: 26px;/);
+  assert.match(css, /\.map-page \.map-detail-card \.map-summary-metrics dd:not\(\.difficulty\), \.map-page \.map-detail-card \.map-zip-metrics dd:not\(\.difficulty\) \{ font-size: 19px;/);
 });
 
 
@@ -2563,7 +2558,6 @@ test('MZL-T5 invalid or unavailable storage defaults to 100 percent', async () =
     assert.equal(input.value, '100'); input.value = '50'; input.listeners.input(); input.listeners.change();
   }
 });
-
 
 test('MSO station layers, labels and styles follow cached station changes', async () => {
   const f = await labelFixture();

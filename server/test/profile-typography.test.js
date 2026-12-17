@@ -2,6 +2,24 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = name => readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
+test('MC-T1b shared difficulty grades and map overlay rules', async () => {
+  const { gradeClass } = await import('../../web/difficulty.js');
+  for (const [level, color] of [['S', '#C084FC'], ['A', '#F87171'], ['B', '#FACC15'], ['C', '#4ADE80'], ['D', '#4ADE80']]) {
+    const suffix = level.toLowerCase();
+    assert.equal(gradeClass(level), `pc-grade pc-grade-${suffix}`);
+    assert.ok((await source('styles.css')).includes(`.profile-page .pc-grade-${suffix}, .map-page .pc-grade-${suffix} { border-color: ${color}; color: ${color}; font-weight: 600; }`));
+  }
+  assert.equal(gradeClass(null), 'pc-grade-empty');
+  for (const file of ['app.js', 'route-detail.js', 'map-panel.js']) assert.match(await source(file), /gradeClass\(level\)/);
+  const css = await source('styles.css');
+  assert.match(css, /\.map-page \.map-detail-card #map-summary-panel, \.map-page \.map-detail-card #map-zip-panel \{ background: transparent; border: 0; border-radius: 0; \}/);
+  assert.deepEqual(css.split(/\r?\n/).filter(line => line.startsWith('.map-page .map-display-fill')), [
+    '.map-page .map-display-fill { display: grid; grid-template-columns: auto minmax(0, 110px) auto; align-items: center; gap: 6px; max-width: 100%; }',
+    '.map-page .map-display-fill input { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; margin: 0; }',
+    '.map-page .map-display-fill-tick { grid-column: 2; grid-row: 1; justify-self: center; width: 4px; height: 4px; border-radius: 50%; background: #cbd5e1; pointer-events: none; }',
+    '.map-page .map-display-fill output { grid-column: 3; grid-row: 1; min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }',
+  ]);
+});
 test('PC-T9 volume source and ZIP header styles', async () => {
   const css = await source('styles.css');
   assert.match(css, /\.profile-page \.pc-metric \.pc-volume-source \{ display: block; margin-top: 4px; font-size: 14px; color: var\(--pc-muted\); white-space: nowrap; \}/);
@@ -19,7 +37,7 @@ test('PC-T8 ZIP typography and list header boundaries', async () => {
     /\.profile-page \.pl-zips td:nth-child\(2\) > span:first-child \{[^}]*font-size: var\(--pc-fs-row\); font-weight: 600; font-variant-numeric: tabular-nums;/,
     /\.profile-page \.pl-zips td:nth-child\(3\), \.profile-page \.pl-zips td:nth-child\(4\) \{ font-size: var\(--pc-fs-section\);/,
     /\.profile-page \.pl-zips \.pl-zip-bar-track \{ height: 8px; border-radius: 4px;/,
-    /\.profile-page \.pc-grade \{[^}]*width: 28px; height: 28px;/,
+    /\.profile-page \.pc-grade, \.map-page \.pc-grade \{[^}]*width: 28px; height: 28px;/,
     /\.profile-page \.pc-grade, [^}]*font-size: var\(--pc-fs-body\);/,
   ]) assert.match(css, rule);
 });
@@ -28,9 +46,9 @@ test('PC-T7 status and snapshot styles stay scoped to profile', async () => {
   assert.match(css, /\.profile-page #data-status > p:not\(:empty\) \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
   assert.match(css, /\.profile-page #data-status > p:not\(:empty\)::before \{[^}]*width: 8px; height: 8px;[^}]*#F5B544/);
   assert.match(css, /#data-status:hover > p, \.profile-page #data-status:focus-within > p/);
-  assert.match(css, /@media \(max-width: 1280px\) \{[^}]*\.profile-page \.snapshot/);
-  assert.match(css, /\.profile-page \.profile-toolbar label \{ position: absolute; width: 1px; height: 1px;[^}]*clip: rect\(0, 0, 0, 0\)/);
-  assert.match(css, /\.profile-page \.profile-toolbar select \{ width: auto; \}/);
+  assert.match(css, /@media \(max-width: 1280px\) \{[^}]*\.profile-toolbar-actions, \.map-toolbar-actions/);
+  assert.match(css, /\.profile-toolbar label, \.map-toolbar > label > span\) \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/);
+  assert.match(css, /field-sizing: content/);
 });
 test('PL-T5 explicit metric classes and scheme B rules', async () => {
   const css = await source('styles.css');
@@ -38,7 +56,7 @@ test('PL-T5 explicit metric classes and scheme B rules', async () => {
   assert.doesNotMatch(app, /difficultyColor/);
   const pc = css.split('/* PC */')[1];
   // PC-I replaces PC-H row and grade dimensions and PC-G font sizes.
-  for (const value of ['height: 76px', 'width: 28px; height: 28px', '--pc-grade-hot: #f5b544', '--pc-fs-small: 14px', '--pc-fs-body: 15px', '--pc-fs-section: 17px', '--pc-fs-row: 19px', '--pc-fs-title: 26px', '--pc-fs-key: 52px', '--pc-list-divider: #253244', '--pc-row-text: #f1f4f8', '--pc-row-pph: #b4bfcd', '--pc-row-selected: #12302f', 'inset 3px 0 var(--pc-accent)', 'grid-template-columns: 1.25fr 1.25fr 1fr 1fr 1fr 1fr', 'table-layout: fixed', 'max-width: 1280px']) assert.ok(pc.includes(value), value);
+  for (const value of ['height: 76px', 'width: 28px; height: 28px', '--pc-fs-small: 14px', '--pc-fs-body: 15px', '--pc-fs-section: 17px', '--pc-fs-row: 19px', '--pc-fs-title: 26px', '--pc-fs-key: 52px', '--pc-list-divider: #253244', '--pc-row-text: #f1f4f8', '--pc-row-pph: #b4bfcd', '--pc-row-selected: #12302f', 'inset 3px 0 var(--pc-accent)', 'grid-template-columns: 1.25fr 1.25fr 1fr 1fr 1fr 1fr', 'table-layout: fixed', 'max-width: 1280px']) assert.ok(pc.includes(value), value);
   assert.match(pc, /\.profile-route \{[^}]*border-bottom: 1px solid var\(--pc-list-divider\)/);
   assert.match(pc, /\.profile-route\.zip-target-row \{[^}]*border-bottom-color: transparent; border-radius: 8px/);
   assert.doesNotMatch(css.split('\n').filter(line => line.includes('.profile-page')).join('\n'), /13px/);
@@ -58,7 +76,7 @@ test('PC-T1a both pages share the subdued switch and retain accessible headings'
     assert.equal(css.split(selector).length, 2, 'one shared rule: ' + suffix);
     const start = css.indexOf(selector), rule = css.slice(start, css.indexOf('}', start));
     if (suffix === ' a[aria-current="page"]') {
-      for (const value of ['background: #1e2938', 'color: #e8ecf2', 'font-weight: 500', 'box-shadow: none']) assert.ok(rule.includes(value));
+      for (const value of ['background: #2a3647', 'color: #f1f4f8', 'font-weight: 600', 'box-shadow: none']) assert.ok(rule.includes(value));
     }
   }
   for (const file of ['index.html', 'map.html']) assert.match(await source(file), /<h1 class="sr-only"[^>]*>线路(?:档案|地图)<\/h1>/);
@@ -72,7 +90,7 @@ test('ML-T4 scheme B list values have one rule shared by both pages', async () =
     assert.match(css, new RegExp('\\.map-page \\.map-route-' + suffix));
   }
   // PC-H separates the shared rule to keep map styling unchanged.
-  assert.ok(css.includes('.map-page .map-route { min-height: 72px; padding: 9px 10px; gap: 10px; }'));
+  assert.match(css, /\.map-page \.map-route \{[^}]*height: 64px/);
   const panel = await source('map-panel.js');
   assert.ok(panel.includes("text('span', pph, 'map-route-pph')"));
   assert.ok(panel.includes("text('span', volume, 'map-route-pickup')"));
@@ -82,8 +100,17 @@ test('ML-T4 scheme B list values have one rule shared by both pages', async () =
 test('PC-T1a profile palette, panels and toolbar use the approved dimensions', async () => {
   const css = (await source('styles.css')).split('/* PC */')[1].split('/* ML-P2')[0];
   // PC-G replaces the previous text, number, secondary and label colors.
-  for (const value of ['--pc-page: #111824', '--pc-panel: #161f2d', '--pc-filter: #172131', '--pc-text: #e6eaf0', '--pc-muted: #97a3b4', '--pc-faint: #8e9bae', '--pc-row-border: #1f2a3a', '--pc-divider: #2e3b52', '--pc-selected: #1e2b3c', '--pc-selected-text: #5eead4', '--pc-accent: #2dd4bf', '--pc-grade-hot: #f5b544', 'min-height: 60px', 'height: 36px', 'margin: 4px 28px 28px', 'gap: 20px', 'flex-basis: 440px', 'padding: 24px 28px']) assert.ok(css.includes(value), value);
-  assert.match(css, /\.profile-toolbar > div:not\(\[hidden\]\)/);
+  for (const value of ['--pc-page: #111824', '--pc-panel: #161f2d', '--pc-filter: #172131', '--pc-text: #e6eaf0', '--pc-muted: #97a3b4', '--pc-faint: #8e9bae', '--pc-row-border: #1f2a3a', '--pc-divider: #2e3b52', '--pc-selected: #1e2b3c', '--pc-selected-text: #5eead4', '--pc-accent: #2dd4bf', 'margin: 4px 28px 28px', 'gap: 20px', 'flex-basis: 440px', 'padding: 24px 28px']) assert.ok(css.includes(value), value);
+});
+
+test('MC-T1c shared topbar groups visible filters', async () => {
+  const css = await source('styles.css');
+  assert.match(css, /:is\(\.profile-page \.profile-topbar, \.map-page \.map-heading\) \{[^}]*min-height: 64px/);
+  assert.match(css, /:is\(\.profile-toolbar > div, \.map-toolbar > label\):not\(\[hidden\]\) \{[^}]*height: 36px;[^}]*inset 1px 0 #243041/);
+  assert.match(css, /:not\(\[hidden\]\):not\(:has\(~ :not\(\[hidden\]\)\)\) \{ border-radius: 0 10px 10px 0/);
+  assert.match(css, /@supports not \(field-sizing: content\)/);
+  assert.doesNotMatch(css, /data:image/i);
+  assert.match(css, /:is\(\.profile-toolbar > div, \.map-toolbar > label\)::after \{[^}]*border-right: 1\.5px solid #8e9bae;[^}]*border-bottom: 1\.5px solid #8e9bae;[^}]*pointer-events: none/);
 });
 
 test('PC-T4 profile dot and controls retain accessible text and typography', async () => {

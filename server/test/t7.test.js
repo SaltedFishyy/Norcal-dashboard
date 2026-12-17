@@ -343,7 +343,7 @@ test('T7 app renders API order and text safely, and handles retries and failures
   const cells = elements['profile-routes'].children[0].children;
   assert.deepEqual(cells.slice(1, 3).map(cell => cell.textContent), ['\u2014', '\u2014']);
   assert.equal(cells[3].textContent, 'A');
-  assert.equal(cells[3].className, 'pc-grade pc-grade-hot');
+  assert.equal(cells[3].className, 'pc-grade pc-grade-a');
   for (const [value, tone] of [['D级 极易', 'easy'], ['C级 易', 'easy'], ['B级 中', 'medium'],
     ['A级 难', 'hard'], ['S级 极难', 'hard'], ['unknown', 'unknown']]) {
     reply = { status: 200, json: async () => ({ total: 1, rows: [{
@@ -353,7 +353,7 @@ test('T7 app renders API order and text safely, and handles retries and failures
     const cell = elements['profile-routes'].children[0].children[3];
     assert.equal(cell.children.length, 0);
     const level = difficultyLevel(value);
-    assert.equal(cell.className, level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+    assert.equal(cell.className, level ? `pc-grade pc-grade-${level.toLowerCase()}` : 'pc-grade-empty');
     assert.equal(cell.attributes['aria-label'], `难度 ${level || '—'}`);
     assert.equal(cell.title, value);
     assert.equal(cell.textContent, difficultyLevel(value) || '\u2014');

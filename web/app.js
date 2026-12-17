@@ -1,5 +1,5 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
-import { difficultyLevel } from './difficulty.js';
+import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
@@ -170,7 +170,7 @@ function render(result, data) {
     const volume = node('span', formatNumber(routeVolume(row), 0, 0), 'profile-route-pickup');
     decorateVolume(volume, routeVolume(row), row.total_volume_source, row.total_volume_report_date);
     const pph = node('span', formatNumber(row.pph, 2, 2), 'profile-route-pph');
-    const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', level ? `pc-grade${['A', 'S'].includes(level) ? ' pc-grade-hot' : ''}` : 'pc-grade-empty');
+    const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', gradeClass(level));
     badge.title = formatValue(row.route_difficulty);
     badge.setAttribute('aria-label', `难度 ${level || '—'}`);
     button.append(info, volume, pph, badge);

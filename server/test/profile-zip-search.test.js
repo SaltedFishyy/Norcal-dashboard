@@ -39,10 +39,10 @@ test('PL list renders four columns and retains or falls back selection', async t
   assert.equal(list()[0].children[1].textContent, '20');
   assert.equal(list()[0].children[2].textContent, '12.50');
   assert.equal(list()[0].children[3].textContent, 'B');
-  assert.equal(list()[0].children[3].className, 'pc-grade');
+  assert.equal(list()[0].children[3].className, 'pc-grade pc-grade-b');
   assert.equal(list()[0].children[3].attributes['aria-label'], '难度 B');
   assert.equal(list()[0].children[3].title, 'B级 中');
-  assert.equal(list()[1].children[3].className, 'pc-grade pc-grade-hot');
+  assert.equal(list()[1].children[3].className, 'pc-grade pc-grade-s');
   assert.doesNotMatch(list()[0].textContent, /\$|PPH|件/);
   assert.ok(!descendants(list()[0]).some(node => /swatch|profile-route-volume/.test(node.className)));
   await list()[1].listeners.click(); assert.deepEqual(selected(), ['3']);

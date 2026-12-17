@@ -22,12 +22,12 @@
       <label><span data-map-text="station">站点</span> <select id="map-station" disabled aria-label="站点"></select></label>
       <label><span data-map-text="dsp">DSP</span> <select id="map-dsp" disabled aria-label="DSP"></select></label>
       <label id="map-date-field" hidden><span>日期</span> <select id="map-date" disabled aria-label="日期"></select></label>
+    </section>
       <div class="map-toolbar-actions">
-<p class="snapshot" title="DMS 快照，非实时数据"><span class="sr-only" data-map-text="snapshot">DMS 快照，非实时数据</span><span data-map-text="updated">数据更新时间</span>：<span id="map-updated">—</span></p>
+<p class="snapshot" title="DMS 快照，非实时数据"><span class="sr-only" data-map-text="snapshot">DMS 快照，非实时数据</span><span class="snapshot-text"><span data-map-text="topUpdated">更新于</span> <span id="map-updated">—</span></span></p>
         <button id="map-warehouses" type="button" hidden disabled class="warehouse-entry">管理仓库</button>
         <div id="map-data-actions"></div>
       </div>
-    </section>
     </header>
     <div class="map-layout" id="map-content" aria-busy="true">
       <aside class="map-sidebar">

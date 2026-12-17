@@ -1,4 +1,4 @@
-import { difficultyColor, difficultyLevel } from './difficulty.js';
+import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume } from './format.js';
 import { openPriceDetail } from './price-detail.js';
 import { modeColor, dspColorKey, filteredRoutes, classifyQuery, clearSelection } from './map-state.js';
@@ -29,7 +29,8 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
   };
   const difficultyEntry = (label, value) => {
     const node = entry(label, routeDifficultyText(value));
-    if (difficultyLevel(value)) { node.children[1].className = 'difficulty system-difficulty'; node.children[1].style.backgroundColor = difficultyColor(difficultyLevel(value)); node.children[1].style.color = '#ffffff'; }
+    const level = difficultyLevel(value);
+    if (level) node.children[1].className = `difficulty system-difficulty pc-grade-${level.toLowerCase()}`;
     return node;
   };
   let data, routeColors, groupColors, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null;
@@ -97,10 +98,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       volumeLine.append(volumeValue, text('small', t.pieceUnit));
       metrics.append(pphLine, volumeLine);
       const level = difficultyLevel(route.route_difficulty);
-      const badge = text('span', level || '—', 'map-route-difficulty');
-      badge.style.backgroundColor = difficultyColor(level);
-      // White meets 4.5:1 on S/A/C; dark text is needed on B/D/unknown.
-      badge.style.color = ['S', 'A', 'C'].includes(level) ? '#ffffff' : '#111827';
+      const badge = text('span', level || '—', `map-route-difficulty ${gradeClass(level)}`);
       button.setAttribute('aria-label', name + ', DSP ' + owner + ', ' + route.zip_count + ' ZIP, ' + t.pph + ' ' + pph + ', ' + t.routePickupVolume + ' ' + volume + ' ' + t.pieceUnit + ', ' + t.routeDifficulty + ' ' + (level || '—'));
       button.append(swatch, info, metrics, badge);
       button.addEventListener('click', () => onRoute(route.route_id)); element('route-items').append(button);
@@ -153,8 +151,8 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       metrics.append(entry(t.experiencedPph, formatNumber(zip.experienced_pph, 2, 2)), volumeEntry(t.pickupDaily, zip, true), entry(t.dsp, zip.dsp_name), difficultyEntry(t.zipDifficulty, zip.zip_difficulty));
       const info = text('dl', '', 'map-zip-info');
       if (zip.status !== 'multi_station') metrics.append(entry(t.firstPrice, formatPrice(zip.current_first_0_1lb_price)));
-      info.append(entry(t.station, zip.station));
-      element('selection').append(heading, metrics, info);
+      element('selection').append(heading, metrics);
+      if (!next.route) { info.append(entry(t.station, zip.station)); element('selection').append(info); }
       if (zip.status === 'multi_station') {
         const owners = text('ul', '', 'map-zip-owners');
         for (const owner of zip.owners) owners.append(text('li', owner.station + ' · ' + owner.route_name + ' · ' + formatPrice(owner.current_first_0_1lb_price)));
