@@ -29,15 +29,15 @@ test('MZL-AC8 map status has no empty banner and history dialog remains visible'
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<main class="map-page"><div class="map-banners"><section id="data-status" class="data-status"><div class="data-status-details"></div><p></p><dialog>更新记录</dialog></section></div><button>更新记录</button></main>');
+    await page.setContent('<main class="map-page"><div class="map-toolbar-actions"><section id="data-status" class="data-status" tabindex="0"><div class="map-status-notices"><p role="status"></p></div><dialog>更新记录</dialog></section><button>更新记录</button></div></main>');
     await page.addStyleTag({ content: css });
     const status = page.locator('#data-status');
-    assert.equal(await status.evaluate(el => getComputedStyle(el).display), 'contents');
-    assert.equal(await status.evaluate(el => el.getClientRects().length), 0);
-    await page.locator('#data-status > p').evaluate(el => { el.textContent = '自动更新失败'; });
-    assert.notEqual(await status.evaluate(el => getComputedStyle(el).display), 'contents');
+    assert.equal(await status.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+    assert.equal(await status.evaluate(el => el.getBoundingClientRect().width), 0);
+    await page.locator('.map-status-notices > p').evaluate(el => { el.textContent = '自动更新失败'; });
+    assert.equal(await status.evaluate(el => getComputedStyle(el).visibility), 'visible');
     assert.ok(await status.evaluate(el => el.getBoundingClientRect().height > 0));
-    await page.locator('#data-status > p').evaluate(el => { el.textContent = ''; });
+    await page.locator('.map-status-notices > p').evaluate(el => { el.textContent = ''; });
     await page.locator('button').evaluate(el => el.addEventListener('click', () => document.querySelector('dialog').showModal()));
     await page.locator('button').click();
     assert.equal(await page.locator('dialog').evaluate(el => el.matches(':modal')), true);

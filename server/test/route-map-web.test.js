@@ -178,7 +178,7 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
     'missing', 'missing-empty', 'regenerate', 'source', 'updated', 'search', 'route-count', 'routes', 'no-match', 'clear', 'summary', 'zip-panel', 'coverage-count', 'missing-details', 'missing-title', 'basemap-message', 'zip-heading', 'summary-heading', 'search-hint', 'search-message', 'summary-panel', 'conflicts-details', 'conflicts-title', 'conflicts'].map(id => `map-${id}`)];
   ids.push(...['date', 'date-field', 'date-notice', 'date-text', 'date-missing', 'date-latest'].map(id => `map-${id}`));
   ids.push(...['detail-card', 'coverage-toggle', 'coverage-label', 'coverage-dot', 'coverage-panel', 'coverage-control'].map(id => `map-${id}`));
-  ids.push('map-warehouses', 'map-warehouse-message', 'map-warehouse-notice');
+  ids.push('map-warehouses', 'map-warehouse-message', 'map-warehouse-notice', 'map-legend');
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['map-route-items'] = elements['map-routes'];
   elements['map-coverage-panel'].hidden = true;
@@ -670,12 +670,12 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   source.stations.MOCKA.rows.find(row => row.route_id === 2).route_difficulty = 'D级 极易';
   const data = buildRouteMap({ profiles: source, boundaries: boundaries(), station: 'MOCKA', details: details() });
   replies.push(reply(200, { stations: ['MOCKA'] }), reply(200, data)); await page.start();
-  const mode = controls[1], legend = controls[2].children[1];
+  const mode = controls[1], legend = e['map-legend'];
   assert.equal(mode.attributes.role, 'group'); assert.equal(mode.attributes['aria-label'], '地图颜色模式');
-  assert.deepEqual(mode.children.map(node => node.textContent), ['按线路', '按 DSP', '按站点', '按难易度', '按价格']);
-  assert.ok(mode.children.every(button => button.type === 'button')); // Native buttons support Enter and Space.
-  assert.deepEqual(mode.children.map(node => node.attributes['aria-pressed']), ['true', 'false', 'false', 'false', 'false']);
-  assert.equal(legend.hidden, false);
+  assert.deepEqual(mode.children.slice(0, 5).map(node => node.textContent), ['按线路', '按 DSP', '按站点', '按难易度', '按价格']);
+  assert.ok(mode.children.slice(0, 5).every(button => button.type === 'button')); // Native buttons support Enter and Space.
+  assert.deepEqual(mode.children.slice(0, 5).map(node => node.attributes['aria-pressed']), ['true', 'false', 'false', 'false', 'false']);
+  assert.equal(legend.hidden, true);
   const fits = map.fits.length, calls = requests.length, count = groups.length;
   mode.children[3].listeners.click();
   assert.equal(legend.hidden, false); assert.equal(legend.children[0].textContent, '颜色：线路难度');
@@ -697,13 +697,13 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   const highlight = groups.filter(group => !group.options.pane).at(-1).layers[0];
   assert.equal(highlight.styles[0].fillColor, difficultyColor('A')); assert.equal(highlight.styles[0].color, '#334155');
   mode.children[0].listeners.click();
-  assert.equal(legend.hidden, false);
+  assert.equal(legend.hidden, true);
   assert.equal(highlight.styles.at(-1).fillColor, polygonStyle({route_id: 1}, selectRoute(1)).fillColor);
   assert.equal(highlight.tooltip.children.length, 5);
   mode.children[3].listeners.click();
   assert.equal(allText(e['map-selection']), selected); assert.equal(map.fits.length, selectedFits);
   assert.equal(requests.length, calls); assert.equal(groups.length, selectedGroups);
-  assert.deepEqual(mode.children.map(node => node.attributes['aria-pressed']), ['false', 'false', 'false', 'true', 'false']);
+  assert.deepEqual(mode.children.slice(0, 5).map(node => node.attributes['aria-pressed']), ['false', 'false', 'false', 'true', 'false']);
   groups[0].layers[0].listeners.mouseover(); assert.equal(groups[0].layers[0].styles.at(-1).color, POLYGON_STYLE.hover.color);
   groups[0].layers[0].listeners.mouseout(); assert.equal(groups[0].layers[0].styles.at(-1).color, POLYGON_STYLE.selectedZip.color);
   doc.listeners.keydown({ key: 'Escape' }); assert.equal(legend.children[0].textContent, '颜色：线路难度');
@@ -1372,14 +1372,14 @@ test('MVR-T3 route legend counts mapped routes by station and DSP, deduplicates 
   const { mapText: t } = await import('../../web/map-text.js');
   assert.equal(t.legendRouteCount(2), '2 条线路 · 颜色对应左侧列表');
   assert.deepEqual(t.legendRouteStates, ['选中', '当前范围', '其他']);
-  const { view, data, controls } = await labelFixture();
-  const legend = controls.at(-1).children[1];
+  const { view, data, elements } = await labelFixture();
+  const legend = elements['map-legend'];
   assert.equal(legend.hidden, true);
   view.setColorMode('difficulty'); assert.equal(legend.hidden, true);
   view.setColorMode('route');
   data.features.features.push(structuredClone(data.features.features[0]));
   const check = count => {
-    assert.equal(legend.hidden, false);
+    assert.equal(legend.hidden, true);
     assert.equal(legend.children[0].textContent, t.byRoute);
     assert.equal(legend.children[1].textContent, t.legendRouteCount(count));
     assert.deepEqual(legend.children.slice(2, 5).map(row => row.children[1].textContent), t.legendRouteStates);
@@ -1412,7 +1412,7 @@ test('MVR-T3 sidebar search does not change route legend count', async () => {
   const { page, controls, elements: e, replies, reply } = await fixture();
   replies.push(reply(200, { stations: ['MOCKA'] }), reply(200, payload()));
   await page.start();
-  const legend = controls[2].children[1], count = legend.children[1].textContent;
+  const legend = e['map-legend'], count = legend.children[1].textContent;
   e['map-search'].value = 'no matching route'; await e['map-search'].listeners.input();
   assert.equal(e['map-no-match'].hidden, false);
   assert.equal(legend.children[1].textContent, count);
@@ -1427,14 +1427,14 @@ test('MVR-T3 legend CSS scopes the translucent panel and compacts states on narr
   assert.match(css, /max-width: calc\(100vw - 64px\)/);
   assert.match(css, /width: 18px; height: 12px;[^}]*background: #f5f3f0; border: 1px solid rgba\(0,0,0,\.12\); border-radius: 3px/);
   assert.match(css, /width: 10px; height: 10px; border-radius: 50%/);
-  assert.match(css, /@media \(max-width: 450px\)[\s\S]*width: 200px/);
-  assert.match(css, /\.map-page \.map-legend \.map-legend-state \{ display: none;/);
+  assert.match(css, /\.map-page \.map-legend \{[^}]*max-height: 128px; overflow-y: auto;/);
+  assert.match(css, /\.map-page #map-legend button \{[^}]*margin: 0;/);
 });
 
 
 test('MVR-T5 group modes share map, tooltip, list and legend colors and show labels', async () => {
   const { assignGroupColors, dspColorKey, modeColor } = await import('../../web/map-state.js');
-  const { view, data, groups, controls, routeMarkers } = await labelFixture();
+  const { view, data, groups, elements, routeMarkers } = await labelFixture();
   const features = data.features.features;
   const groupColors = { dsp: assignGroupColors(features, p => dspColorKey(p.dsp_name)),
     station: assignGroupColors(features, p => p.station) };
@@ -1445,7 +1445,7 @@ test('MVR-T5 group modes share map, tooltip, list and legend colors and show lab
   const panelData = { ...payload(), routes };
   panel.render(panelData, { groupColors });
   view.render(data, { groupColors });
-  const legend = controls.at(-1).children[1];
+  const legend = elements['map-legend'];
   for (const mode of ['dsp', 'station']) {
     view.setColorMode(mode); panel.setColorMode(mode);
     assert.ok(routeMarkers.some(labelVisible));
@@ -1477,7 +1477,7 @@ test('MVR-T6 legend shares DSP dropdown changes, toggles, retains alternatives a
   data.features.features.push({ ...data.features.features[0], properties: { ...data.features.features[0].properties, ...data.routes[1], postal_code: '99999' } });
   replies.push(reply(200, { stations: ['MOCKA'] }), reply(200, data));
   await page.start(); controls[1].children[1].listeners.click();
-  const rows = () => controls[2].children[1].children[1].children;
+  const rows = () => e['map-legend'].children[1].children;
   const row = key => rows().find(row => row.children[1].textContent.startsWith(key));
   const count = rows().length;
   assert.equal(row('AAA').tagName, 'button');
@@ -1498,12 +1498,12 @@ test('MVR-T6 legend shares DSP dropdown changes, toggles, retains alternatives a
   const changes = [];
   const view = createMapView({ leaflet: f.leaflet, document: f.doc, onDsp: value => changes.push(value) });
   view.render(f.data); view.setColorMode('dsp');
-  const ambiguous = f.controls.at(-1).children[1].children[1].children[0];
+  const ambiguous = f.elements['map-legend'].children[1].children[0];
   assert.equal(ambiguous.attributes['aria-disabled'], 'true');
   assert.equal(ambiguous.title, '该公司在多个站点，请先选择站点');
   ambiguous.listeners.click(); assert.deepEqual(changes, []);
   view.render(f.data, { focusStation: 'A' });
-  const unique = f.controls.at(-1).children[1].children[1].children[0];
+  const unique = f.elements['map-legend'].children[1].children[0];
   assert.equal(unique.attributes['aria-disabled'], 'false'); unique.listeners.click();
   assert.deepEqual(changes, ['A-AAA']);
 });
@@ -1912,9 +1912,15 @@ test('ML-T1 keeps viewport structure, banners outside Leaflet, IDs and responsiv
   assert.ok(html.indexOf('<aside') < html.indexOf('class="map-canvas"'));
   assert.match(html, /id="map-routes"[^>]*><div id="map-route-items"><\/div><p id="map-no-match"/);
   assert.match(html, /id="route-map"[^>]*><\/div>\s*<div class="map-banners">/);
-  for (const id of ['data-status', 'map-message', 'map-retry', 'map-basemap-message', 'map-warehouse-message', 'map-warehouse-notice', 'map-date-notice']) {
+  for (const id of ['map-message', 'map-retry', 'map-basemap-message', 'map-warehouse-message', 'map-warehouse-notice', 'map-date-notice']) {
     assert.ok(html.indexOf('id="' + id + '"') > html.indexOf('class="map-banners"'));
   }
+  assert.match(html, /class="map-toolbar-actions">\s*<p class="snapshot"[\s\S]*?<\/p>\s*<section id="data-status"[^>]*tabindex="0"/);
+  assert.match(await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8'), /<section id="data-status"/);
+  assert.match(css, /#data-status \{[^}]*width: 8px; height: 8px;[^}]*#F5B544/);
+  assert.match(css, /#data-status:has\(\.map-status-error:not\(:empty\)\) \{ background: #F87171/);
+  assert.match(css, /\.map-status-notices \{[^}]*max-width: min\(360px,[^}]*rgba\(22,31,45,\.96\)/);
+  assert.match(css, /\.map-detail-card \{ right: 10px; top: 62px; max-height: calc\(100% - 78px\)/);
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
   assert.match(css, /height: 100vh; height: 100dvh; overflow: hidden; display: flex/);
@@ -1958,9 +1964,15 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
       assert.equal(badge.className, `map-route-difficulty ${level ? `pc-grade pc-grade-${level.toLowerCase()}` : 'pc-grade-empty'}`);
       assert.equal(badge.style.backgroundColor, undefined);
       assert.equal(row.children[0].style.backgroundColor, modeColor(data.routes[i], mode));
-      assert.equal(row.children[1].children[1].textContent, (i === 5 ? '—' : 'S-AAA') + ' · 3 ZIP');
-      assert.equal(allText(row.children[2]).replaceAll(' ', ''), i === 5 ? '—PPH—件' : '12.50PPH12,345件');
-      assert.match(row.attributes['aria-label'], /DSP .*PPH .*总单量 .*线路难度/);
+      const owner = row.children[1].children[1], values = row.children[2];
+      assert.equal(owner.className, 'map-route-owner');
+      assert.equal(allText(owner).replace(/\s+/g, ' '), (i === 5 ? '—' : 'S-AAA') + ' · PPH ' + (i === 5 ? '—' : '12.50'));
+      assert.equal(owner.children[0].className, 'map-route-pph');
+      assert.equal(values.className, 'map-route-values');
+      assert.equal(values.children.length, 2);
+      assert.equal(values.children[0].className, 'map-route-pickup');
+      assert.equal(allText(values).replaceAll(' ', ''), i === 5 ? '—件' : '12,345件');
+      assert.match(row.attributes['aria-label'], /DSP .*, 3 ZIP, PPH .*总单量 .*线路难度/);
     }
   }
 });
@@ -2008,10 +2020,10 @@ test('ML-T3 DOM retains coverage contents outside sidebar and responsive overlay
  assert.match(html, /aria-controls="map-coverage-panel"/);
  for(const id of ['coverage','coverage-count','regenerate','source','conflicts-details','missing-details'])
    assert.ok(html.indexOf(`id="map-${id}"`) > html.indexOf('id="map-coverage-panel"'));
- assert.match(css, /right: 10px; bottom: 30px/);
+ assert.match(css, /right: 10px; top: 62px/);
  assert.match(css, /#map-coverage-panel\[hidden\][^}]*display: block !important/);
  assert.match(css, /map-detail-card \{ position: static; order: 1/);
- assert.match(await fs.readFile(new URL('../../web/map-view.js', import.meta.url), 'utf8'), /legendControl = L.control\(\{ position: 'topright' \}\)/);
+ assert.match(html, /id="map-route-count"[\s\S]*?id="map-legend"/);
 });
 
 
@@ -2059,8 +2071,8 @@ test('ML-T4 label preference persists without requests, marker rebuilds or selec
     const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => storage,
       fetch() { requests++; }, onZip() { selections++; }, onClear() { selections++; } });
     view.render(f.data, { fitToStation: false });
-    const wrapper = f.controls.at(-1), legend = wrapper.children[1], panel = wrapper.children[0], toggle = panel.children[1], input = toggle.children[0];
-    assert.equal(wrapper.className, 'map-controls'); assert.equal(f.controls.at(-2).className, 'leaflet-bar map-mode');
+    const wrapper = f.controls.at(-1), legend = f.elements['map-legend'], panel = wrapper.children[6], toggle = panel.children[1], input = toggle.children[0];
+    assert.equal(wrapper.className, 'leaflet-bar map-mode');
     assert.equal(panel.className, 'map-display'); assert.equal(panel.children[0].textContent, '\u663e\u793a');
     assert.equal(toggle.children[1].textContent, '\u7ebf\u8def\u7f16\u53f7');
     let stopped = false; wrapper.listeners.wheel({ stopPropagation() { stopped = true; } }); assert.ok(stopped);
@@ -2423,11 +2435,11 @@ test('MVR-T14 superseded startup still schedules basemaps once', async t => {
 });
 test('MPC price legend shows occupied bins, missing prices and empty districts', async () => {
   const { assignAllColors } = await import('../../web/map-state.js');
-  const { view, data, controls } = await labelFixture();
+  const { view, data, elements } = await labelFixture();
   const features = data.features.features;
   features[0].properties.current_first_0_1lb_price = 1;
   features[1].properties.current_first_0_1lb_price = 2;
-  const legend = controls.at(-1).children[1];
+  const legend = elements['map-legend'];
   legend.className += ' leaflet-control';
   view.render(data, assignAllColors(features)); view.setColorMode('price');
   assert.ok(legend.className.split(' ').includes('map-legend--price'));
@@ -2456,11 +2468,11 @@ test('MZL-T2 ZIP preferences, filtering, collision and cleanup', async () => {
     f.data.features.features.forEach((feature, i) => { feature.properties.postal_code = `0000${i + 1}`; });
     f.map.zoom = 11; f.map.latLngToContainerPoint = ([lat, lng]) => ({ x: 200 + lng * 30, y: 200 });
     view.render(f.data, { fitToStation: false });
-    const zipToggle = f.controls.at(-1).children[0].children[2], input = zipToggle.children[0], pane = f.map.panes['zip-labels'];
+    const zipToggle = f.controls.at(-1).children[6].children[2], input = zipToggle.children[0], pane = f.map.panes['zip-labels'];
     assert.equal(zipToggle.children[1].textContent, '\u90ae\u7f16');
     assert.equal(f.markers.filter(marker => marker.options.pane === 'zip-labels').length, initial === 'true' ? 2 : 0);
     assert.equal(input.checked, initial === 'true'); assert.equal(pane.classList.contains('zip-labels--disabled'), initial !== 'true');
-    const routeInput = f.controls.at(-1).children[0].children[1].children[0]; routeInput.checked = false; routeInput.listeners.change();
+    const routeInput = f.controls.at(-1).children[6].children[1].children[0]; routeInput.checked = false; routeInput.listeners.change();
     input.checked = true; input.listeners.change();
     let labels = f.markers.filter(marker => marker.options.pane === 'zip-labels');
     assert.equal(labels.length, 2);
@@ -2495,26 +2507,42 @@ test('MZL-T2 ZIP labels yield to visible route labels', async () => {
   f.data.features.features.forEach((feature, i) => { feature.properties.postal_code = `0000${i + 1}`; });
   f.map.zoom = 11; f.map.latLngToContainerPoint = () => ({ x: 200, y: 200 });
   f.view.render(f.data, { fitToStation: false });
-  const panel = f.controls.at(-1).children[0], zip = panel.children[2].children[0]; zip.checked = true; zip.listeners.change();
+  const panel = f.controls.at(-1).children[6], zip = panel.children[2].children[0]; zip.checked = true; zip.listeners.change();
   const labels = f.markers.filter(marker => marker.options.pane === 'zip-labels');
   assert.ok(labels.every(marker => marker.node.classList.contains('zip-label--hidden')));
   const route = panel.children[1].children[0]; route.checked = false; route.listeners.change();
   assert.equal(labels.filter(marker => !marker.node.classList.contains('zip-label--hidden')).length, 1);
 });
 
-test('MZL-T4 display and legend share a top-aligned responsive row below separate modes', async () => {
+test('MC-T2a layers panel toggles and legend is a separate control', async () => {
   const f = await labelFixture();
-  createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => null });
-  const mode = f.controls.at(-2), row = f.controls.at(-1);
+  const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => null, onClear() {} });
+  const mode = f.controls.at(-1), row = f.elements['map-legend'];
   assert.equal(mode.className, 'leaflet-bar map-mode');
-  assert.equal(row.className, 'map-controls');
-  assert.equal(row.children[0].className, 'map-display');
-  assert.equal(row.children[1].className, 'map-legend');
-  assert.equal(row.children[1].hidden, true);
+  assert.equal(row.className, 'map-legend');
+  assert.equal(row.hidden, true);
+  const button = mode.children[5], panel = mode.children[6];
+  assert.equal(button.textContent, '图层'); assert.equal(button.getAttribute('aria-controls'), 'map-display-panel');
+  assert.equal(button.getAttribute('aria-pressed'), undefined); assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(panel.hidden, true); button.listeners.click(); assert.equal(panel.hidden, false);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  panel.listeners.keydown({ key: 'Escape', stopPropagation() {} });
+  assert.equal(panel.hidden, true); assert.equal(button.getAttribute('aria-expanded'), 'false'); assert.equal(button.focused, true);
+  button.listeners.click(); button.listeners.click(); assert.equal(panel.hidden, true);
+  button.listeners.click(); f.map.listeners.click(); assert.equal(panel.hidden, true);
+  view.render(f.data, { fitToStation: false }); assert.equal(row.hidden, true);
+  for (const color of ['dsp', 'station', 'difficulty', 'price']) { view.setColorMode(color); assert.equal(row.hidden, false); }
   const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.map-page \.map-controls \{ display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px;/);
   assert.match(css, /\.map-page \.map-display \{ width: max-content;/);
   assert.match(css, /@media \(max-width: 768px\) \{ \.map-page \.map-controls \{ flex-direction: column; align-items: flex-end;/);
+});
+
+test('MC-T2a review fixes keep controls adjacent, legend rows compact and zoom clear', async () => {
+  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.leaflet-bottom\.leaflet-left > \.map-legend/);
+  assert.match(css, /\.map-legend-groups \{[^}]*gap: 6px 12px;/);
+  assert.match(css, /\.map-mode \{ max-width: calc\(100vw - 120px\); flex-wrap: wrap;/);
 });
 
 test('MZL-T5 slider persists and rescales existing layers without rebuilding or relayout', async () => {
@@ -2524,7 +2552,7 @@ test('MZL-T5 slider persists and rescales existing layers without rebuilding or 
   const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => storage, onZip() {}, onClear() {}, onColorMode() {} });
   f.data.features.features.forEach((feature, i) => { feature.properties.postal_code = `0000${i + 1}`; });
   view.render(f.data, { fitToStation: false });
-  const row = f.controls.at(-1).children[0].children[3], input = row.children[1], output = row.children[2];
+  const row = f.controls.at(-1).children[6].children[3], input = row.children[1], output = row.children[2];
   assert.equal(input.type, 'range'); assert.equal(input.attributes['aria-label'], '\u533a\u5757\u6df1\u6d45');
   assert.equal(input.value, '50'); assert.equal(output.textContent, '50%');
   const layers = f.groups.at(-1).layers, first = layers[0], groups = f.groups.length, projections = f.map.projections;
@@ -2554,7 +2582,7 @@ test('MZL-T5 invalid or unavailable storage defaults to 100 percent', async () =
   for (const initial of ['bad', '201', 'throws']) {
     const f = await labelFixture();
     createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem() { if (initial === 'throws') throw Error(); return initial; }, setItem() { throw Error(); } }) });
-    const input = f.controls.at(-1).children[0].children[3].children[1];
+    const input = f.controls.at(-1).children[6].children[3].children[1];
     assert.equal(input.value, '100'); input.value = '50'; input.listeners.input(); input.listeners.change();
   }
 });
@@ -2564,12 +2592,12 @@ test('MZL-T6 slider midpoint, legacy storage and 200 percent cap', async () => {
     const f = await labelFixture();
     const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem: () => initial, setItem() {} }) });
     view.render(f.data, { fitToStation: false });
-    const row = f.controls.at(-1).children[0].children[3], input = row.children[1];
+    const row = f.controls.at(-1).children[6].children[3], input = row.children[1];
     assert.equal(input.min, '0'); assert.equal(input.max, '200'); assert.equal(input.step, '5');
     assert.equal(input.value, expected);
     if (initial === '200') {
       assert.equal(f.groups.at(-1).layers[0].styles[0].fillOpacity, 1);
-      const legend = f.controls.at(-1).children[1];
+      const legend = f.elements['map-legend'];
       const swatch = legend.children[2].children[0].children[0];
       assert.match(swatch.style.backgroundColor, /, 1\)$/);
     }
@@ -2590,7 +2618,7 @@ test('MSO station layers, labels and styles follow cached station changes', asyn
     f.view.setColorMode(mode);
     assert.ok(group.layers[0].styles.length > 1);
   }
-  const slider = f.controls.at(-1).children[0].children[3].children[1];
+  const slider = f.controls.at(-1).children[6].children[3].children[1];
   slider.value = '0'; slider.listeners.input();
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(group.layers[0].styles.at(-1).fillOpacity, 0);
@@ -2622,7 +2650,7 @@ test('MZL-T7 pointer snaps and persists while keyboard remains precise', async (
   const f = await labelFixture(), writes = [];
   const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem: () => null, setItem: (key, value) => writes.push([key, value]) }) });
   view.render(f.data, { fitToStation: false });
-  const row = f.controls.at(-1).children[0].children[3], input = row.children[1], output = row.children[2];
+  const row = f.controls.at(-1).children[6].children[3], input = row.children[1], output = row.children[2];
   assert.equal(row.children[3].className, 'map-display-fill-tick');
   assert.equal(row.children[3].attributes['aria-hidden'], 'true');
   for (const [value, expected] of [[92, 100], [108, 100], [85, 85], [115, 115]]) {

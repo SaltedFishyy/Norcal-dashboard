@@ -167,6 +167,19 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   control.addTo(map);
   const modeControl = L.control({ position: 'topright' });
   const modeButtons = [];
+  const panel = doc.createElement('div'), title = doc.createElement('strong'), layersButton = doc.createElement('button');
+  panel.className = 'map-display'; panel.id = 'map-display-panel'; panel.hidden = true; title.textContent = t.displayPanel;
+  panel.append(title, labelToggle, zipToggle, fillRow);
+  layersButton.type = 'button'; layersButton.className = 'map-layers-button'; layersButton.textContent = t.layers;
+  layersButton.setAttribute('aria-controls', 'map-display-panel'); layersButton.setAttribute('aria-expanded', 'false');
+  const setPanelOpen = open => { panel.hidden = !open; layersButton.setAttribute('aria-expanded', String(open)); };
+  layersButton.addEventListener('click', () => setPanelOpen(panel.hidden));
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { setPanelOpen(false); layersButton.focus(); event.stopPropagation(); }
+  });
+  layersButton.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !panel.hidden) { setPanelOpen(false); layersButton.focus(); event.stopPropagation(); }
+  });
   modeControl.onAdd = () => {
     const container = doc.createElement('div'); container.className = 'leaflet-bar map-mode';
     container.setAttribute('role', 'group'); container.setAttribute('aria-label', t.colorMode);
@@ -176,30 +189,21 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
       button.addEventListener('click', () => onColorMode(mode));
       modeButtons.push({ mode, button }); container.append(button);
     }
+    container.append(layersButton, panel);
     L.DomEvent.disableClickPropagation(container);
     container.addEventListener('wheel', event => event.stopPropagation());
     return container;
   };
   modeControl.addTo(map);
-  const legend = doc.createElement('div'), legendTitle = doc.createElement('strong');
+  const legend = doc.getElementById('map-legend') || doc.createElement('div'), legendTitle = doc.createElement('strong');
   legend.className = 'map-legend'; legend.hidden = true; legend.append(legendTitle);
-  const legendControl = L.control({ position: 'topright' });
-  legendControl.onAdd = () => {
-    const wrapper = doc.createElement('div'), panel = doc.createElement('div'), title = doc.createElement('strong');
-    wrapper.className = 'map-controls'; panel.className = 'map-display'; title.textContent = t.displayPanel;
-    panel.append(title, labelToggle, zipToggle, fillRow); wrapper.append(panel, legend);
-    L.DomEvent.disableClickPropagation(wrapper);
-    wrapper.addEventListener('wheel', event => event.stopPropagation());
-    return wrapper;
-  };
-  legendControl.addTo(map);
   const legendStates = [];
   function updateLegendFills() {
     for (const { swatch, rgb, opacity } of legendStates) swatch.style.backgroundColor = `rgba(${rgb.join(', ')}, ${Math.min(1, opacity * fillPercent / 100)})`;
   }
   function updateLegend() {
     legendStates.length = 0;
-    legend.hidden = layers.length === 0;
+    legend.hidden = layers.length === 0 || colorMode === 'route';
     legend.classList.toggle('map-legend--price', colorMode === 'price');
     legend.replaceChildren(legendTitle);
     if (colorMode === 'price') {
@@ -440,7 +444,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     modeButtons.forEach(({ mode, button }) => button.setAttribute('aria-pressed', String(mode === colorMode)));
     refreshStyles();
   }
-  map.on('click', onClear);
+  map.on('click', event => { setPanelOpen(false); onClear(event); });
 
   function applySelection(next) {
     if (!next.route && !next.zip && !selection.route && !selection.zip && next.station === selection.station) return;

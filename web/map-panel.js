@@ -89,14 +89,13 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       const name = query && !focusStation ? route.station + ' · ' + route.route_name : route.route_name;
       const owner = formatValue(route.dsp_name), pph = formatNumber(route.pph, 2, 2), volume = formatNumber(routeVolume(route), 0);
       const info = text('span', '', 'map-route-info');
-      info.append(text('span', name, 'map-route-title'), text('span', owner + ' · ' + route.zip_count + ' ZIP', 'map-route-owner'));
+      const ownerLine = text('span', owner + ' · ' + t.pph + ' ', 'map-route-owner');
+      ownerLine.append(text('span', pph, 'map-route-pph'));
+      info.append(text('span', name, 'map-route-title'), ownerLine);
       const metrics = text('span', '', 'map-route-values');
-      const pphLine = text('span', '', 'map-route-metric'), volumeLine = text('span', '', 'map-route-metric');
-      pphLine.append(text('span', pph, 'map-route-pph'), text('small', t.pph));
       const volumeValue = text('span', volume, 'map-route-pickup');
       decorateVolume(volumeValue, routeVolume(route), route.total_volume_source, route.total_volume_report_date);
-      volumeLine.append(volumeValue, text('small', t.pieceUnit));
-      metrics.append(pphLine, volumeLine);
+      metrics.append(volumeValue, text('small', t.pieceUnit));
       const level = difficultyLevel(route.route_difficulty);
       const badge = text('span', level || '—', `map-route-difficulty ${gradeClass(level)}`);
       button.setAttribute('aria-label', name + ', DSP ' + owner + ', ' + route.zip_count + ' ZIP, ' + t.pph + ' ' + pph + ', ' + t.routePickupVolume + ' ' + volume + ' ' + t.pieceUnit + ', ' + t.routeDifficulty + ' ' + (level || '—'));

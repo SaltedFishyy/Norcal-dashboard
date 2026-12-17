@@ -63,10 +63,13 @@ export function createDataStatus({ document: doc = globalThis.document, fetch: r
   const actions = node('div', undefined, actionHost && actionHost !== root ? actionHost : root);
   text.className = 'data-status-details';
   actions.className = 'data-status-actions';
-  const runMessage = node('p', undefined, root), brief = node('p', undefined, root);
-  const login = node('p', undefined, root), error = node('p', undefined, root);
-  const conflict = node('p', undefined, root);
-  const updated = node('div', undefined, root);
+  const notices = actionHost && actionHost !== root && !showLoginNotice ? node('div', undefined, root) : root;
+  if (notices !== root) notices.className = 'map-status-notices';
+  const runMessage = node('p', undefined, notices), brief = node('p', undefined, notices);
+  const login = node('p', undefined, notices), error = node('p', undefined, notices);
+  if (notices !== root) error.className = 'map-status-error';
+  const conflict = node('p', undefined, notices);
+  const updated = node('div', undefined, notices);
   for (const el of [runMessage, brief, login, error]) el.setAttribute('role', 'status');
   let districts = [], freshness, refreshButton, progressButton, statusData, pollTimer, freshTimer, disposed = false;
   let polling = false, statusBusy = false, freshBusy = false, completedKey, previewSequence = 0;
@@ -77,7 +80,7 @@ export function createDataStatus({ document: doc = globalThis.document, fetch: r
     if (!response.ok) throw new Error('request_failed');
     return response.json();
   };
-  const quotationSync = createQuotationSyncStatus({ document: doc, root, get });
+  const quotationSync = createQuotationSyncStatus({ document: doc, root: notices, get });
   let autoLine, autoBusy = false;
   const failureNames = failures => failures.slice(0, 3).map(d => `${districtName(d.district ?? d.id)}（${stopReasonName(d.stop_reason)}）`).join('、')
     + (failures.length > 3 ? ` 等 ${failures.length - 3} 个` : '');
@@ -289,7 +292,7 @@ export function createDataStatus({ document: doc = globalThis.document, fetch: r
       const capabilities = await get('/api/capabilities');
       await quotationSync.start(capabilities);
       if (capabilities.auto_refresh === true) {
-        autoLine = node('p', '自动刷新 · 加载中…', root); autoLine.setAttribute('role', 'status');
+        autoLine = node('p', '自动刷新 · 加载中…', notices); autoLine.setAttribute('role', 'status');
         await loadAutoRefresh();
       }
       if (capabilities.refresh === true) {

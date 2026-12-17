@@ -59,7 +59,7 @@ test('PL-T5 explicit metric classes and scheme B rules', async () => {
   for (const value of ['height: 76px', 'width: 28px; height: 28px', '--pc-fs-small: 14px', '--pc-fs-body: 15px', '--pc-fs-section: 17px', '--pc-fs-row: 19px', '--pc-fs-title: 26px', '--pc-fs-key: 52px', '--pc-list-divider: #253244', '--pc-row-text: #f1f4f8', '--pc-row-pph: #b4bfcd', '--pc-row-selected: #12302f', 'inset 3px 0 var(--pc-accent)', 'grid-template-columns: 1.25fr 1.25fr 1fr 1fr 1fr 1fr', 'table-layout: fixed', 'max-width: 1280px']) assert.ok(pc.includes(value), value);
   assert.match(pc, /\.profile-route \{[^}]*border-bottom: 1px solid var\(--pc-list-divider\)/);
   assert.match(pc, /\.profile-route\.zip-target-row \{[^}]*border-bottom-color: transparent; border-radius: 8px/);
-  assert.doesNotMatch(css.split('\n').filter(line => line.includes('.profile-page')).join('\n'), /13px/);
+  assert.doesNotMatch(css.split('\n').filter(line => line.startsWith('.profile-page')).join('\n'), /13px/);
   const detail = await source('route-detail.js');
   assert.doesNotMatch(detail, /difficultyColor|pl-metric-key/);
   assert.match(pc, /font-size: var\(--pc-fs-key\)/); // PC-G replaces 56px.
@@ -86,14 +86,19 @@ test('PC-T1a both pages share the subdued switch and retain accessible headings'
 
 test('ML-T4 scheme B list values have one rule shared by both pages', async () => {
   const css = await source('styles.css');
-  for (const suffix of ['title', 'owner', 'pph', 'pickup', 'difficulty']) {
+  for (const suffix of ['title', 'owner', 'pph', 'pickup']) {
     assert.match(css, new RegExp('\\.map-page \\.map-route-' + suffix));
   }
+  assert.match(css, /\.map-page \.map-route \.map-route-difficulty/);
   // PC-H separates the shared rule to keep map styling unchanged.
-  assert.match(css, /\.map-page \.map-route \{[^}]*height: 64px/);
+  assert.match(css, /\.map-page \.map-route \{[^}]*min-height: 76px/);
   const panel = await source('map-panel.js');
   assert.ok(panel.includes("text('span', pph, 'map-route-pph')"));
   assert.ok(panel.includes("text('span', volume, 'map-route-pickup')"));
+  assert.match(panel, /ownerLine\.append\(text\('span', pph, 'map-route-pph'\)\)/);
+  assert.match(panel, /decorateVolume\(volumeValue,[\s\S]*?metrics\.append\(volumeValue, text\('small', t\.pieceUnit\)\)/);
+  assert.doesNotMatch(panel, /map-route-metric/);
+  assert.match(css, /\.map-page \.map-route-pickup \{ font-size: 26px; font-weight: 700/);
   assert.match(css, /\.route-labels--disabled \{ visibility: hidden; \}/);
 });
 
