@@ -4,7 +4,7 @@ import { palette } from './route-colors.js';
 import { difficultyColor } from './difficulty.js';
 import { PRICE_COLORS, priceCents, priceLegend } from './price-scale.js';
 import { formatPrice, formatNumber, zipVolume, decorateVolume } from './format.js';
-import { modeColor, dspColorKey, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, scaleFill } from './map-state.js';
+import { modeColor, dspColorKey, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, snapFillScale, scaleFill } from './map-state.js';
 import { mapText as t } from './map-text.js';
 
 export const MAP_RENDER = Object.freeze({
@@ -100,16 +100,29 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   fillInput.type = 'range'; fillInput.min = String(FILL_SCALE.min); fillInput.max = String(FILL_SCALE.max);
   fillInput.step = String(FILL_SCALE.step); fillInput.value = String(fillPercent);
   fillInput.setAttribute('aria-label', t.fillOpacity); fillOutput.textContent = `${fillPercent}%`;
-  fillRow.append(fillCaption, fillInput, fillOutput);
+  const fillTick = doc.createElement('span'); fillTick.className = 'map-display-fill-tick';
+  fillTick.setAttribute('aria-hidden', 'true');
+  fillRow.append(fillCaption, fillInput, fillOutput, fillTick);
+  let fillDragging = false;
+  fillInput.addEventListener('pointerdown', () => { fillDragging = true; });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    fillInput.addEventListener(event, () => { fillDragging = false; });
+  }
+  fillInput.addEventListener('keydown', event => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) fillDragging = false;
+  });
   let fillFramePending = false;
   fillInput.addEventListener('input', () => {
-    fillPercent = parseFillScale(fillInput.value); fillOutput.textContent = `${fillPercent}%`;
+    fillPercent = parseFillScale(fillInput.value);
+    if (fillDragging) fillPercent = snapFillScale(fillPercent);
+    fillInput.value = String(fillPercent); fillOutput.textContent = `${fillPercent}%`;
     if (fillFramePending) return;
     const update = () => { fillFramePending = false; refreshFillStyles(); };
     const raf = doc.defaultView?.requestAnimationFrame;
     if (raf) { fillFramePending = true; raf.call(doc.defaultView, update); } else update();
   });
   fillInput.addEventListener('change', () => {
+    fillDragging = false;
     try { storage()?.setItem(fillKey, String(fillPercent)); } catch { /* Keep the in-memory preference. */ }
   });
   let zooming = false, dragging = false, labelTier = null;
@@ -182,7 +195,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   legendControl.addTo(map);
   const legendStates = [];
   function updateLegendFills() {
-    for (const { swatch, rgb, opacity } of legendStates) swatch.style.backgroundColor = `rgba(${rgb.join(', ')}, ${opacity * fillPercent / 100})`;
+    for (const { swatch, rgb, opacity } of legendStates) swatch.style.backgroundColor = `rgba(${rgb.join(', ')}, ${Math.min(1, opacity * fillPercent / 100)})`;
   }
   function updateLegend() {
     legendStates.length = 0;

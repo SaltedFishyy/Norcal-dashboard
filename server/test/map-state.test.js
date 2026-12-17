@@ -556,10 +556,20 @@ test('MZL-T2 ZIP anchors choose the largest part and fall back inside concave po
 
 test('MZL-T5 fill scale validates stored percentages and preserves other style fields', async () => {
   const { parseFillScale, scaleFill } = await import('../../web/map-state.js');
-  for (const value of [null, '', '-1', '101', '1.5', ' 50', 'NaN']) assert.equal(parseFillScale(value), 100);
-  for (const value of ['0', '50', '100', '53']) assert.equal(parseFillScale(value), Number(value));
+  for (const value of [null, '', '-1', '201', '1.5', ' 50', 'NaN']) assert.equal(parseFillScale(value), 100);
+  for (const value of ['0', '40', '50', '100', '101', '150', '200', '53']) assert.equal(parseFillScale(value), Number(value));
   const style = { fillOpacity: 0.6, opacity: 0.4, weight: 2 };
   assert.deepEqual(scaleFill(style, 0.5), { ...style, fillOpacity: 0.3 });
   assert.deepEqual(scaleFill(style, 0), { ...style, fillOpacity: 0 });
   assert.deepEqual(scaleFill(style, 1), style);
+  assert.deepEqual(scaleFill(style, 2), { ...style, fillOpacity: 1 });
+  const states = ['selectedZip', 'selectedRoute', 'focused', 'normal', 'dimmed', 'outside']
+    .map(name => scaleFill(POLYGON_STYLE[name], 2).fillOpacity);
+  assert.ok(states.every((value, index) => value <= 1 && (index === 0 || states[index - 1] >= value)));
+});
+
+test('MZL-T7 fill scale snaps inclusively around the default', async () => {
+  const { snapFillScale } = await import('../../web/map-state.js');
+  for (const value of [90, 92, 100, 108, 110]) assert.equal(snapFillScale(value), 100);
+  for (const value of [0, 85, 115, 200]) assert.equal(snapFillScale(value), value);
 });

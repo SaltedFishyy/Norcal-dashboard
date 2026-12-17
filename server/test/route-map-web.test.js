@@ -2551,13 +2551,31 @@ test('MZL-T5 slider persists and rescales existing layers without rebuilding or 
 });
 
 test('MZL-T5 invalid or unavailable storage defaults to 100 percent', async () => {
-  for (const initial of ['bad', '101', 'throws']) {
+  for (const initial of ['bad', '201', 'throws']) {
     const f = await labelFixture();
     createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem() { if (initial === 'throws') throw Error(); return initial; }, setItem() { throw Error(); } }) });
     const input = f.controls.at(-1).children[0].children[3].children[1];
     assert.equal(input.value, '100'); input.value = '50'; input.listeners.input(); input.listeners.change();
   }
 });
+
+test('MZL-T6 slider midpoint, legacy storage and 200 percent cap', async () => {
+  for (const [initial, expected] of [[null, '100'], ['40', '40'], ['150', '150'], ['200', '200']]) {
+    const f = await labelFixture();
+    const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem: () => initial, setItem() {} }) });
+    view.render(f.data, { fitToStation: false });
+    const row = f.controls.at(-1).children[0].children[3], input = row.children[1];
+    assert.equal(input.min, '0'); assert.equal(input.max, '200'); assert.equal(input.step, '5');
+    assert.equal(input.value, expected);
+    if (initial === '200') {
+      assert.equal(f.groups.at(-1).layers[0].styles[0].fillOpacity, 1);
+      const legend = f.controls.at(-1).children[1];
+      const swatch = legend.children[2].children[0].children[0];
+      assert.match(swatch.style.backgroundColor, /, 1\)$/);
+    }
+  }
+});
+
 
 test('MSO station layers, labels and styles follow cached station changes', async () => {
   const f = await labelFixture();
@@ -2598,4 +2616,24 @@ test('MSO cross-station ZIP switches and saves preference without another distri
   assert.ok(f.map.fits.length > fits);
   assert.ok(f.groups[0].layers.every(layer => layer.feature.properties.station === 'MOCKB'));
   assert.equal(f.requests.filter(r => r.url.includes('/api/route-map/district')).length, before);
+});
+
+test('MZL-T7 pointer snaps and persists while keyboard remains precise', async () => {
+  const f = await labelFixture(), writes = [];
+  const view = createMapView({ leaflet: f.leaflet, document: f.doc, storage: () => ({ getItem: () => null, setItem: (key, value) => writes.push([key, value]) }) });
+  view.render(f.data, { fitToStation: false });
+  const row = f.controls.at(-1).children[0].children[3], input = row.children[1], output = row.children[2];
+  assert.equal(row.children[3].className, 'map-display-fill-tick');
+  assert.equal(row.children[3].attributes['aria-hidden'], 'true');
+  for (const [value, expected] of [[92, 100], [108, 100], [85, 85], [115, 115]]) {
+    input.listeners.pointerdown(); input.value = String(value); input.listeners.input();
+    assert.equal(input.value, String(expected)); assert.equal(output.textContent, `${expected}%`);
+    assert.equal(f.groups.at(-1).layers[0].styles.at(-1).fillOpacity, Math.min(1, 0.6 * expected / 100));
+    input.listeners.pointerup(); input.listeners.change();
+    assert.deepEqual(writes.at(-1), ['nc-ops-map-fill-opacity', String(expected)]);
+  }
+  for (const value of [95, 105]) {
+    input.listeners.keydown({ key: 'ArrowRight' }); input.value = String(value); input.listeners.input(); input.listeners.change();
+    assert.equal(input.value, String(value)); assert.equal(writes.at(-1)[1], String(value));
+  }
 });

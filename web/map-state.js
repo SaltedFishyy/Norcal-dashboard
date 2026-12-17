@@ -45,13 +45,14 @@ export const POLYGON_STYLE = Object.freeze({
   outside: Object.freeze({ fillOpacity: 0.05, color: '#0A101E', opacity: 0.12, weight: 0.5 }),
 });
 
-export const FILL_SCALE = Object.freeze({ min: 0, max: 100, step: 5, default: 100 });
+export const FILL_SCALE = Object.freeze({ min: 0, max: 200, step: 5, default: 100, snap: 10 });
+export const snapFillScale = value => Math.abs(value - FILL_SCALE.default) <= FILL_SCALE.snap ? FILL_SCALE.default : value;
 export function parseFillScale(raw) {
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return FILL_SCALE.default;
   const value = Number(raw);
   return Number.isInteger(value) && value <= FILL_SCALE.max ? value : FILL_SCALE.default;
 }
-export const scaleFill = (style, scale) => ({ ...style, fillOpacity: style.fillOpacity * scale });
+export const scaleFill = (style, scale) => ({ ...style, fillOpacity: Math.min(1, style.fillOpacity * scale) });
 
 export function hoverStyle(baseStyle) {
   const c = POLYGON_STYLE;

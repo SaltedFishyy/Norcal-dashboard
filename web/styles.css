@@ -614,9 +614,10 @@ button, input, select { font-family: inherit; font-size: var(--fs-15); font-vari
 .route-labels--disabled { visibility: hidden; }
 .map-page .map-display-option { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .map-page .map-display-option input { width: auto; margin: 0; }
-.map-page .map-display-fill { display: flex; align-items: center; gap: 6px; max-width: 100%; }
-.map-page .map-display-fill input { width: 110px; min-width: 0; margin: 0; }
-.map-page .map-display-fill output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.map-page .map-display-fill { display: grid; grid-template-columns: auto minmax(0, 110px) auto; align-items: center; gap: 6px; max-width: 100%; }
+.map-page .map-display-fill input { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; margin: 0; }
+.map-page .map-display-fill-tick { grid-column: 2; grid-row: 1; justify-self: center; width: 4px; height: 4px; border-radius: 50%; background: #cbd5e1; pointer-events: none; }
+.map-page .map-display-fill output { grid-column: 3; grid-row: 1; min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 
 
 .map-page .map-controls { display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; max-width: calc(100vw - 64px); }
