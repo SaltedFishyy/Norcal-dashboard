@@ -1,5 +1,5 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
-import { dspOptions } from './format.js';
+import { dspOptions, appendTechnical } from './format.js';
 import { createMapView } from './map-view.js';
 import { createMapPanel } from './map-panel.js';
 import { clearSelection, selectRoute, selectZip, classifyQuery, filteredRoutes, assignAllColors } from './map-state.js';
@@ -46,6 +46,14 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     navigation?.replaceState(null, '', pageUrl);
     updateDateView();
   }
+  function renderDateOptions() {
+    if (!dateSelect) return;
+    dateSelect.replaceChildren();
+    for (const item of dateOptions(days, viewDate)) {
+      const option = doc.createElement('option'); option.value = item.value; option.textContent = item.label; dateSelect.append(option);
+    }
+    dateSelect.value = viewDate || '';
+  }
   async function loadDays() {
     if (!dateSelect) return;
     const current = ++daysSequence;
@@ -56,13 +64,8 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       if (current !== daysSequence) return;
       if (response.status !== 200 || data.available === false || !Array.isArray(data.days)) throw Error('unavailable');
       days = data.days;
-      const options = dateOptions(days);
-      if (viewDate && !options.some(item => item.value === viewDate)) options.push(dateOptions([{ day: viewDate, has_data: false }])[1]);
-      dateSelect.replaceChildren();
-      for (const item of options) {
-        const option = doc.createElement('option'); option.value = item.value; option.textContent = item.label; dateSelect.append(option);
-      }
-      dateSelect.value = viewDate || ''; dateSelect.disabled = false; element('date-field').hidden = false;
+      renderDateOptions();
+      dateSelect.disabled = false; element('date-field').hidden = false;
       updateDateView();
     } catch {
       if (current === daysSequence && viewDate) setViewDate(null);
@@ -71,7 +74,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   async function changeDate(date) {
     districtCache = null;
     setViewDate(date);
-    if (dateSelect) dateSelect.value = date || '';
+    renderDateOptions();
     return loadStation();
   }
   dateSelect?.addEventListener('change', () => changeDate(dateSelect.value || null));
@@ -179,8 +182,10 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     }
   }
   function clear() { districtCache = null; dspSelect.disabled = true; zipSequence++; stationData = null; selection = clearSelection(focus()); view.clear(); panel.clear(); }
-  function status(state, value) {
+  function status(state, value, technical) {
+    message.replaceChildren();
     message.textContent = value;
+    appendTechnical(message, technical);
     message.className = state === 'error' ? 'map-error' : '';
     element('content').setAttribute('aria-busy', String(state === 'loading'));
     retry.hidden = state === 'loading' || state === 'success';
@@ -190,7 +195,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       status('empty', viewDate ? historicalEmpty(station) : t.noData(station, code)); return;
     }
     const safeCode = knownErrors.has(code) ? code : 'internal_error';
-    status('error', t.loadError(safeCode, station));
+    status('error', t.loadError(safeCode), t.loadErrorTechnical(safeCode, station));
   }
   function historicalEmpty(station) {
     return station ? `该站点在 ${formatViewDate(viewDate)} 没有数据` : '该日无数据';

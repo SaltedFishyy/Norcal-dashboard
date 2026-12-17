@@ -1172,7 +1172,8 @@ test('RD1 panel handles missing detail, sanitized errors, clearing and stale res
   globalThis.fetch = async () => { if (reply instanceof Error) throw reply; return reply; };
   await openRouteDetail(row, source);
   assert.equal(zipBody(elements).children[0].textContent, '该线路暂无详细数据');
-  assert.equal(zipBody(elements).children[1].textContent, '可运行 npm run dms:scrape-route-details -- --station SFO01 获取。');
+  assert.equal(zipBody(elements).children[1].textContent, 'ZIP 详情还未获取，请联系管理员更新。');
+  assert.equal(zipBody(elements).children[2].children[1].textContent, 'npm run dms:scrape-route-details -- --station SFO01');
   assert.equal(elements['detail-title'].textContent, 'MOCK-001');
   const dialog = elements['route-detail'];
   assert.equal(dialog.open, false); assert.equal(source.focused, false);

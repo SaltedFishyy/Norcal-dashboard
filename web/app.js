@@ -1,14 +1,17 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume } from './format.js';
+import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, volumeSourceTitles, appendTechnical, PRODUCT_NAME } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
+
+document.title = `线路档案 · ${PRODUCT_NAME}`;
 
 const updated = document.getElementById('updated');
 const snapshot = updated.closest?.('.snapshot');
 const total = document.getElementById('total');
 const listTitle = document.getElementById('profile-list-title');
 const rows = document.getElementById('profile-routes');
+const volumeNote = document.getElementById('profile-volume-note');
 const message = document.getElementById('message');
 const retry = document.getElementById('retry');
 const profiles = document.getElementById('profiles');
@@ -34,6 +37,14 @@ function setViewDate(date) {
   if (globalThis.location && globalThis.history) history.replaceState(null, '', withViewDate(location.href, date));
   updateDateView();
 }
+function renderDateOptions() {
+  if (!dateSelect) return;
+  dateSelect.replaceChildren();
+  for (const item of dateOptions(snapshotDays, viewDate)) {
+    const option = document.createElement('option'); option.value = item.value; option.textContent = item.label; dateSelect.append(option);
+  }
+  dateSelect.value = viewDate || '';
+}
 async function loadDays() {
   if (!dateSelect) return;
   const current = ++daysSequence;
@@ -47,13 +58,8 @@ async function loadDays() {
     if (response.status !== 200 || data.available === false || !Array.isArray(data.days)) throw Error('unavailable');
     snapshotDays = data.days;
     if (viewDate && renderedData?.empty === true) showEmptyDate();
-    const options = dateOptions(data.days);
-    if (viewDate && !options.some(item => item.value === viewDate)) options.push(dateOptions([{ day: viewDate, has_data: false }])[1]);
-    dateSelect.replaceChildren();
-    for (const item of options) {
-      const option = document.createElement('option'); option.value = item.value; option.textContent = item.label; dateSelect.append(option);
-    }
-    dateSelect.value = viewDate || ''; dateSelect.disabled = false; dateField.hidden = false;
+    renderDateOptions();
+    dateSelect.disabled = false; dateField.hidden = false;
   } catch {
     if (current === daysSequence && viewDate) setViewDate(null);
   }
@@ -61,7 +67,7 @@ async function loadDays() {
 async function changeDate(date) {
   setViewDate(date); invalidateZip(); localFilter = ''; if (zipInput) zipInput.value = '';
   clearRouteDetail();
-  if (dateSelect) dateSelect.value = date || '';
+  renderDateOptions();
   return load();
 }
 dateSelect?.addEventListener('change', () => changeDate(dateSelect.value || null));
@@ -76,11 +82,11 @@ const zipForm = document.getElementById('profile-zip-form');
 const zipInput = document.getElementById('profile-zip');
 const zipResult = document.getElementById('profile-zip-result');
 const zipButton = zipForm?.querySelector('button');
-let sort = { key: null, dir: 'desc' };
+let sort = { key: 'name', dir: 'asc' };
 const sortSelect = document.getElementById('profile-sort');
 sortSelect?.addEventListener('change', () => {
   const [key, dir] = sortSelect.value.split(':');
-  sort = key === 'name' ? { key: null, dir: 'desc' } : { key, dir };
+  sort = key === 'name' ? { key: 'name', dir: 'asc' } : { key, dir };
   if (renderedData) {
     render(pageState({ status: 200, data: renderedData }), renderedData);
   }
@@ -117,6 +123,7 @@ zipInput?.addEventListener('input', () => {
 });
 
 function render(result, data) {
+  if (volumeNote) { volumeNote.hidden = true; volumeNote.replaceChildren(); }
   const emptyDate = Boolean(viewDate && data?.empty === true);
   const columns = document.querySelector?.('.profile-list-columns');
   if (columns) columns.hidden = emptyDate;
@@ -124,7 +131,9 @@ function render(result, data) {
   if (title) title.hidden = emptyDate;
   if (listTitle) listTitle.textContent = stationSelect.value ? `${stationSelect.value} 线路` : '线路';
   if (dspSelect) dspSelect.disabled = true;
+  message.replaceChildren();
   message.textContent = viewDate && data?.empty === true ? '该日无数据' : result.message;
+  if (!(viewDate && data?.empty === true)) appendTechnical(message, result.technical);
   profiles.setAttribute('aria-busy', String(result.state === 'loading'));
   retry.hidden = result.state !== 'error' && !(result.state === 'empty' && !viewDate);
   rows.replaceChildren();
@@ -135,7 +144,7 @@ function render(result, data) {
   total.textContent = '—';
   if (result.state !== 'success') {
     selectedRoute = null; highlightedRoute = null;
-    clearRouteDetail(message.textContent);
+    clearRouteDetail(viewDate && data?.empty === true ? '该日无数据' : result.message);
     if (emptyDate) showEmptyDate();
     if (!(result.state === 'empty' && data?.rows)) return;
   }
@@ -156,7 +165,7 @@ function render(result, data) {
   const dspRows = data.rows.filter(row => dsp === null || (typeof row.dsp_name === 'string' && row.dsp_name.trim() === dsp));
   const visibleRows = dspRows.filter(row => !localFilter || String(row.route_name || '').toLowerCase().includes(localFilter)
     || row.postal_codes?.some(zip => String(zip).startsWith(localFilter)));
-  total.textContent = (dsp === null ? formatNumber(data.total) : `${formatNumber(dspRows.length)} / ${formatNumber(data.total)}`) + ' 条';
+  total.textContent = (dsp === null && !localFilter ? formatNumber(data.total) : `${formatNumber(visibleRows.length)} / ${formatNumber(data.total)}`) + ' 条';
   renderedData = data;
   if (result.state !== 'success') return;
   const fragment = document.createDocumentFragment();
@@ -189,6 +198,16 @@ function render(result, data) {
     fragment.append(button);
   }
   rows.append(fragment);
+  if (volumeNote) {
+    for (const source of ['dms', 'mixed']) {
+      if (!visibleRows.some(row => row.total_volume_source === source && Number.isFinite(routeVolume(row)))) continue;
+      const item = node('span', undefined, 'profile-volume-note-item');
+      const marker = node('span', undefined, `volume-source volume-source--${source}`);
+      marker.setAttribute('aria-hidden', 'true');
+      item.append(marker, node('span', volumeSourceTitles[source])); volumeNote.append(item);
+    }
+    volumeNote.hidden = !volumeNote.children.length;
+  }
   if (renderedRows.size) selectRoute(renderedRows.has(selectedRoute) ? selectedRoute : renderedRows.keys().next().value);
   else rows.append(node('p', profileText.noMatchingRoutes));
 

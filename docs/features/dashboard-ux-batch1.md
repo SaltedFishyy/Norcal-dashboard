@@ -1,6 +1,6 @@
 # 看板顺手度第 1 批（Dashboard UX Batch 1，UX1）
 
-状态：**Approved（UX1-Q1 已定，UX1-Q2 按默认）— 待实现授权**
+状态：**已实现（UX1-T1..T4，2026-12-17）— 待 Product Owner UI 签字；代码未提交**
 
 来源：`docs/reviews/dashboard-ux-review-2026-12.md`（2026-12-17 审查 3200）里的 H2、H5、M3、M7、M9、L1。Product Owner 2026-12-17 选定先做这一批（“写第 1 批 spec”）。
 
@@ -14,7 +14,7 @@
 | UX1-2 | H5 | 档案页排序选“线路名”实际不排序（沿用服务端顺序），和地图页顺序不一致 | 两页都按线路编号自然排序 |
 | UX1-3 | M3 | 档案页搜索后只剩 1 行，标题仍写“37 条” | 标题显示“匹配数 / 总数” |
 | UX1-4 | M7 | 同事看到的提示里有 `npm run ...` 命令 | 主文字改成业务语言，命令收进可展开的“技术信息” |
-| UX1-5 | M9 | “部分 DMS / DMS”文字徽章紧贴在单量数字后面（“2,156部分 DMS”） | 换成数字旁的小标记，列表底部一行说明 |
+| UX1-5 | M9 | 单量来源的两种小圆点（“部分 DMS / DMS”）长得一样，页面上没有说明 | 实心 / 空心区分，档案页列表底部一行说明 |
 | UX1-6 | L1 | 两页浏览器标签标题格式不一致 | 统一为“页面名 · 产品名” |
 
 ## 2. 与已有决定的关系（必须先看）
@@ -76,14 +76,13 @@
 
 ### 3.5 UX1-5 单量来源标记（M9）
 
-现状：`web/format.js:110-118` `decorateVolume` 在单量数字节点里追加 `<span class="volume-source">部分 DMS</span>` 或 `DMS`，`title` 是说明文字。用在档案列表、ZIP 表、地图列表等处。
+现状（2026-12-17 Claude 写 T4 时核对，修正审查时的描述）：`web/format.js:110-118` `decorateVolume` 在单量数字节点里追加 `<span class="volume-source">部分 DMS</span>` 或 `DMS`，`title` 是说明文字。两页 CSS（`web/styles.css:545-546`、`734-735`）已经把文字隐藏，显示成一个 5px 圆点（档案灰、地图琥珀）。审查时读到的“2,156部分 DMS”是隐藏文字，页面上看到的是圆点。真正的问题是：`mixed` 和 `dms` 两种来源**显示成同样的点**，页面上也没有说明这个点的含义。
 
 改为：
-1. 徽章改为数字右上方的小标记：`部分 DMS` → 空心小圆点 `◐`，`DMS` → 实心小圆点 `●`（字号约 0.7em，颜色用现有次要文字色，不用状态色），与数字之间留 2–4px 间距。
-2. 保留 `title` 说明文字，并加 `aria-label`（如“单量来源：部分邮编用 DMS 领件量补足”），屏幕阅读器可读。
-3. 档案页线路列表底部（列表滚动区之后、固定可见）加一行小字脚注，仅当当前列表里至少有一行带标记时显示：“● 日报不可用，显示 DMS 领件量　◐ 部分邮编用 DMS 补足”。
-4. 数字列右对齐不受标记影响（标记不占数字宽度或各行等宽占位），保证数字竖向对齐。
-5. 来源判断、`title` 文案、日报日期 title 不变。
+1. `decorateVolume` 加来源 class（`volume-source--mixed` / `volume-source--dms`）：`dms` = 实心圆点（现状），`mixed` = 同尺寸空心圆环。两页保留各自现有颜色。`textContent`（供屏幕阅读器）和 `title` 文案不变。
+2. 档案页线路列表底部加一行小字说明，仅当当前可见行里至少有一行带标记时显示，只列出现的类型：“● 日报不可用，显示 DMS 领件量”“○ 部分邮编日报中没有，用 DMS 领件量补足”（与 title 文案同源）。
+3. 数字列右对齐不受影响。
+4. 来源判断、日报日期 title 不变；地图页只获得实心 / 空心区分，不加说明。
 
 ### 3.6 UX1-6 标签标题（L1）
 
@@ -127,7 +126,7 @@
 - **UX1-AC4** 总单量 / PPH / 首票价格 / 难度排序结果与改动前一致（现有 `profile-sort` 测试全部通过）。
 - **UX1-AC5** 档案页搜索后标题为“可见行数 / 总数 条”；同时选 DSP 时可见行数同时计入两种筛选；清空搜索且未选 DSP 时回到“37 条”。
 - **UX1-AC6** UX1-4 表中 3 处主文字不含 `npm`、`--station` 或错误码；原命令可在“技术信息”展开后看到；`languageNotice` 未改（除非 UX1-Q2 另有决定）。
-- **UX1-AC7** 单量来源标记显示为 ● / ◐，悬停 `title` 与原说明文字一致，有 `aria-label`；数字列右对齐（任取两行，数字右边缘 x 坐标相差 ≤ 1px）；有标记时列表底部显示脚注，没有时不显示。
+- **UX1-AC7** 单量来源标记：`dms` 实心点、`mixed` 空心圈，两者可区分；悬停 `title` 与原说明文字一致；数字列右对齐（任取两行，数字右边缘 x 坐标相差 ≤ 1px）；档案页有标记时列表底部显示说明（只列出现的类型），没有时不显示。
 - **UX1-AC8** 浏览器标签标题为“线路档案 · 美西运营看板”“线路地图 · 美西运营看板”（或 UX1-Q2 确定的名称）；产品名只定义一处。
 - **UX1-AC9** 不新增依赖；不改 `server/` 和数据库；`npm test` 全部通过；`git diff --check` 通过；390px 无横向滚动；中文文案。
 
@@ -161,4 +160,11 @@
 
 ## 11. 实现记录（Implementation Notes）
 
-（实现后填写）
+Product Owner 2026-12-17 授权实现（“开始做”），Mode A 交接，按 T1 → T4 串行。
+
+- UX1-T1（Codex r0，一次通过）：`web/date-view.js` `dateOptions(days, viewDate)` 统一过滤空日期、生成“最新（MM/DD）”、把 URL 里的空日期按倒序插入并标“（空）”；`web/app.js`、`web/map.js` 删掉重复的“追加 viewDate”代码，改为切换日期时重新生成选项（切走后空日期选项消失）。原始 `snapshot-days` 数组不过滤，空状态逻辑不变。小差异：“最新”取日期用 `has_data` 为真，过滤用 `has_data !== false`；真实 API 总带该字段，无影响。
+- UX1-T2（r0，一次通过）：`web/format.js` 新增 `compareRouteName`（numeric 自然排序，空名排最后），`sortRows` 支持 `name`，档案页默认 / “线路名”都按名字排；`web/map-state.js` `searchRoutes`、`web/map-panel.js` DSP 组内排序改用同一函数。档案页计数在有 DSP 或搜索时显示“可见 / 总数 条”。更新了按“API 原顺序”断言的旧测试（`t7`、`profile-zip-search`）。
+- UX1-T3（r0，一次通过）：`web/format.js` 新增 `PRODUCT_NAME`、`appendTechnical`（`<details class="technical-info">`，只用 textContent）；`profileText.empty` / `scrapeHint`、`mapText.loadError` 主文字改为业务语言，命令和错误码放进“技术信息”；`#map-message` 由 `<p>` 改为 `<div>`（可容纳 details）。两页标题“线路档案 / 线路地图 · 美西运营看板”。`data-status.js` 未改。
+- UX1-T4（r0 + 修复 2 轮）：`decorateVolume` 加 `volume-source--mixed/--dms`，`mixed` 为空心圈；`volumeSourceTitles` 常量供 title 和档案列表底部说明 `#profile-volume-note` 共用（只列可见行中出现的类型，空日期 / 加载 / 错误时隐藏）。r1：带标记行数字比无标记行左偏 14px（改前就存在），改为所有单量单元格预留 14px、标记绝对定位。r2：r1 使 ZIP 画像表 3 位数溢出（右边缘差 9.7px），把数字宽度 36→62px、条形轨道 `calc(100% - 44px)`→`calc(100% - 70px)`。
+- 验证（Claude，3200 真实数据）：两页日期下拉 21 项、无“（空）”，第一项“最新（12/16）”；`?date=2026-12-13` 选中“12/13（空）”（插在 12/14 与 12/11 之间）并显示空状态；两页列表 SFO01-003 在首、SFO01-054 在末；搜 94601 计数“1 / 37 条”；标签标题正确；单量数字右边缘：档案列表全部 290px、ZIP 表全部 708px、地图列表单一值（1440 与 390 视口）；390px 两页 `scrollWidth = 390`。“技术信息”展开只有自动测试覆盖，真实页面没有触发对应错误。`npm test` 1026 通过、0 失败；`git diff --check` 通过；无残留 headless Chrome。
+- 3200 在实现期间曾经不在运行，Claude 用 `dev-preview` 重新启动（开发预览，不是 3000 / 3100）。

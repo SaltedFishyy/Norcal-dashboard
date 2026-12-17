@@ -573,3 +573,8 @@ test('MZL-T7 fill scale snaps inclusively around the default', async () => {
   for (const value of [90, 92, 100, 108, 110]) assert.equal(snapFillScale(value), 100);
   for (const value of [0, 85, 115, 200]) assert.equal(snapFillScale(value), value);
 });
+
+test('route search sorts names naturally and preserves ties', () => {
+  const routes = ['SFO01-10', 'SFO01-9', 'sfo01-9', '', null].map(route_name => ({ route_name }));
+  assert.deepEqual(searchRoutes(routes, '').matches, [routes[1], routes[2], routes[0], routes[3], routes[4]]);
+});

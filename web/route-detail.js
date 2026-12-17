@@ -1,7 +1,7 @@
 import { apiUrl, formatViewDate, pacificToday } from './date-view.js';
 import { openPriceDetail } from './price-detail.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume } from './format.js';
+import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume, appendTechnical } from './format.js';
 
 let sequence = 0;
 const historyViews = new WeakMap();
@@ -188,7 +188,10 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
     }
     else if (response.status === 404 && data?.error === 'route_detail_not_found') {
       if (options.date) showStatus(element('p', '该日没有这条线路的详情', 'detail-status'));
-      else showStatus(element('p', t.noDetail, 'detail-status'), element('p', t.scrapeHint(row.station), 'detail-note'));
+      else {
+        showStatus(element('p', t.noDetail, 'detail-status'), element('p', t.scrapeHint, 'detail-note'));
+        appendTechnical(zipBody, t.scrapeHintTechnical(row.station));
+      }
     } else {
       const code = codes.has(data?.error) ? data.error : 'internal_error';
       showStatus(element('p', t.detailError(code), 'detail-status'));

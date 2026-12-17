@@ -14,7 +14,7 @@ test('DV shared dates validate calendar days and preserve URL context', async ()
   assert.equal(formatViewDate('2026-11-08'), '11/08');
   const year = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric' }).format(new Date());
   assert.deepEqual(dateOptions([{ day: `${year}-11-08`, has_data: false }, { day: '2000-01-01', has_data: true }]), [
-    { value: '', label: '最新' }, { value: `${year}-11-08`, label: '11/08（空）' }, { value: '2000-01-01', label: '2000/01/01' }]);
+    { value: '', label: '最新（2000/01/01）' }, { value: '2000-01-01', label: '2000/01/01' }]);
   const link = { href: '/map?station=A', getAttribute() { return this.href; }, setAttribute(_, value) { this.href = value; } };
   syncNavLinks({ querySelectorAll: () => [link] }, '2026-11-08');
   assert.equal(link.href, '/map?station=A&date=2026-11-08');
@@ -41,4 +41,22 @@ test('CH-T1 shared web Pacific today preserves day and year boundaries', t => {
     assert.equal(dateOptions([{ day: `${year}-01-01` }])[1].label, '01/01');
     assert.equal(dateOptions([{ day: `${Number(year) - 1}-01-01` }])[1].label, `${Number(year) - 1}/01/01`);
   }
+});
+
+test('date options filter empty days and preserve only the selected empty date', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-17T12:00:00Z') });
+  const days = [
+    { day: '2026-12-16', has_data: true }, { day: '2026-12-15', has_data: false },
+    { day: '2026-12-14', has_data: true }, { day: '2025-12-31', has_data: true },
+  ];
+  assert.deepEqual(dateOptions(days), [
+    { value: '', label: '最新（12/16）' }, { value: '2026-12-16', label: '12/16' },
+    { value: '2026-12-14', label: '12/14' }, { value: '2025-12-31', label: '2025/12/31' },
+  ]);
+  assert.deepEqual(dateOptions(days, '2026-12-15').map(item => item.value), ['', '2026-12-16', '2026-12-15', '2026-12-14', '2025-12-31']);
+  assert.equal(dateOptions(days, '2026-12-15')[2].label, '12/15（空）');
+  assert.equal(dateOptions(days, '2026-12-14').filter(item => item.value === '2026-12-14').length, 1);
+  assert.equal(dateOptions(days, '2027-01-01')[1].label, '2027/01/01（空）');
+  assert.deepEqual(dateOptions([{ day: '2026-12-15', has_data: false }]), [{ value: '', label: '最新' }]);
+  assert.equal(dateOptions([{ day: '2025-12-31', has_data: true }])[0].label, '最新（2025/12/31）');
 });

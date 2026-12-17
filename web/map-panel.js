@@ -1,5 +1,5 @@
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume } from './format.js';
+import { compareRouteName, formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume } from './format.js';
 import { openPriceDetail } from './price-detail.js';
 import { modeColor, dspColorKey, filteredRoutes, classifyQuery, clearSelection } from './map-state.js';
 import { routeDifficultyText, mapText as t } from './map-text.js';
@@ -70,7 +70,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
     }
     const sortedGroups = [...dspGroups].sort((a, b) => b[1].zips - a[1].zips || String(a[0]).localeCompare(String(b[0])));
     const groups = colorMode !== 'dsp' && !focusStation && data?.stations;
-    const ordered = colorMode === 'dsp' ? sortedGroups.flatMap(([, group]) => group.routes.sort((a, b) => a.route_name.localeCompare(b.route_name)))
+    const ordered = colorMode === 'dsp' ? sortedGroups.flatMap(([, group]) => group.routes.sort((a, b) => compareRouteName(a.route_name, b.route_name)))
       : groups ? data.stations.flatMap(station => matches.filter(route => route.station === station.code)) : matches;
     element('route-count').textContent = t.routeCount(ordered.length);
     let previous;

@@ -17,3 +17,8 @@ for (const key of ['pickup_volume', 'pph']) for (const dir of ['asc', 'desc']) t
   assert.deepEqual(sortRows(rows, { key: null, dir }), rows);
   assert.notEqual(sortRows(rows, { key: null, dir }), rows);
 });
+
+test('route names sort naturally with stable ties and missing names last', () => {
+  const rows = ['X-10', '', 'X-9', 'x-9', null, 'SFO01-004', 'SFO01-003', 42, '  '].map((route_name, id) => ({ id, route_name }));
+  assert.deepEqual(sortRows(rows, { key: 'name', dir: 'asc' }).map(row => row.id), [6, 5, 2, 3, 0, 1, 4, 7, 8]);
+});

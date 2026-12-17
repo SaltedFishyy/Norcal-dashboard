@@ -25,10 +25,17 @@ export function pacificToday() {
   return `${fields.year}-${fields.month}-${fields.day}`;
 }
 export const pacificYear = () => pacificToday().slice(0, 4);
-export function dateOptions(days) {
+export function dateOptions(days, viewDate) {
   const year = pacificYear();
-  return [{ value: '', label: '最新' }, ...days.map(({ day, has_data }) => ({ value: day,
-    label: (day.slice(0, 4) === year ? formatViewDate(day) : day.replaceAll('-', '/')) + (has_data === false ? '（空）' : '') }))];
+  const label = day => day.slice(0, 4) === year ? formatViewDate(day) : day.replaceAll('-', '/');
+  const available = days.filter(item => item.has_data !== false);
+  const latest = days.find(item => item.has_data);
+  const options = available.map(({ day }) => ({ value: day, label: label(day) }));
+  if (viewDate && !available.some(item => item.day === viewDate)) {
+    const index = options.findIndex(item => item.value < viewDate);
+    options.splice(index < 0 ? options.length : index, 0, { value: viewDate, label: label(viewDate) + '（空）' });
+  }
+  return [{ value: '', label: latest ? `最新（${label(latest.day)}）` : '最新' }, ...options];
 }
 export function syncNavLinks(document, date) {
   for (const link of document.querySelectorAll?.('.page-nav a') ?? []) {

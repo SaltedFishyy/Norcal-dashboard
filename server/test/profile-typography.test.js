@@ -126,6 +126,14 @@ test('PC-T4 profile dot and controls retain accessible text and typography', asy
   for (const value of ['width: 10px', 'height: 10px', 'overflow: hidden', 'white-space: nowrap', 'text-indent: 100%', 'font-size: var(--pc-fs-small)']) assert.ok(dot.includes(value), value);
   assert.doesNotMatch(dot, /font-size:\s*0|display:\s*none|visibility:\s*hidden/);
   assert.match(rule('.profile-page .volume-source::after'), /position: absolute/);
+  assert.match(css, /\.profile-page \.pl-zips td:nth-child\(2\) > span:first-child \{ display: inline-block; width: 62px; text-align: right; \}/);
+  assert.match(css, /\.profile-page \.pl-zips td:nth-child\(2\) \.pl-zip-bar-track \{ width: calc\(100% - 70px\); margin: 0 0 0 8px; \}/);
+  for (const page of ['profile', 'map']) assert.match(css, new RegExp(`\\.${page}-page \\.volume-source--mixed::after \\{[^}]*border: 1\\.5px solid [^;]+; background: transparent`));
+  for (const container of ['.profile-page .profile-route-pickup', '.profile-page .pl-zips td:nth-child(2) > span:first-child', '.map-page .map-route-pickup']) {
+    assert.ok(css.includes(`${container} { position: relative; padding-right: 14px; }`) || css.includes(`${container},`) && css.includes('position: relative; padding-right: 14px;'));
+    assert.ok(css.includes(`${container} > .volume-source`));
+  }
+  assert.match(css, /\.map-page \.map-route-pickup > \.volume-source \{ position: absolute; right: 0; top: 50%; margin-left: 0; transform: translateY\(-50%\); \}/);
   assert.match(overrides, /\.profile-page \.pl-zips th:first-child[^{}]*\{ font-weight: 400;/);
   assert.match(overrides, /\.profile-page \.pc-trend-controls button\[aria-pressed\] \{ font-size: var\(--pc-fs-body\);/);
 });

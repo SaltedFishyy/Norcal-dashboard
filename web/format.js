@@ -1,7 +1,14 @@
 import { difficultyLevel } from './difficulty.js';
 
+export function compareRouteName(a, b) {
+  const valid = value => typeof value === 'string' && value.trim() !== '';
+  if (valid(a) !== valid(b)) return valid(a) ? -1 : 1;
+  return valid(a) ? a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) : 0;
+}
+
 // Preserve API order for ties and missing values without changing source rows.
 export function sortRows(rows, sort) {
+  if (sort.key === 'name') return [...rows].sort((a, b) => compareRouteName(a.route_name, b.route_name));
   if (!['pickup_volume', 'pph', 'price', 'route_difficulty'].includes(sort.key)) return [...rows];
   const field = sort.key === 'price' ? 'current_first_0_1lb_price_min' : sort.key;
   const valueOf = row => sort.key === 'route_difficulty'
@@ -15,10 +22,21 @@ export function sortRows(rows, sort) {
   }).map(item => item.row);
 }
 
+export const PRODUCT_NAME = '美西运营看板';
+
+export function appendTechnical(container, technical) {
+  if (!technical) return;
+  const doc = container.ownerDocument || document;
+  const details = doc.createElement('details'), summary = doc.createElement('summary'), code = doc.createElement('code');
+  details.className = 'technical-info'; summary.textContent = '技术信息'; code.textContent = technical;
+  details.append(summary, code); container.append(details);
+}
+
 // Lightweight user-facing text shared by the profile page and detail panel.
 export const profileText = {
   loading: '加载中…', networkError: '无法连接本地服务器。',
-  empty: '所选站点 暂无数据。请运行 npm run dms:scrape 创建快照。',
+  empty: '该站点还没有数据，请联系管理员更新。',
+  emptyTechnical: 'npm run dms:scrape',
   noMatchingRoutes: '没有匹配的线路',
   loadError: code => `无法加载线路画像 (${code})。`,
   volume: '总单量', pph: 'PPH', firstMile: '首公里距离 (mi)',
@@ -28,7 +46,8 @@ export const profileText = {
   zipTable: 'ZIP 画像表', firstPrice: '首票价格', currentQuote: '当前报价', recentTrend: '近 30 天趋势',
   zipCaption: '按总单量降序、同值 ZIP 升序显示的 ZIP 画像',
   noDetail: '该线路暂无详细数据',
-  scrapeHint: station => `可运行 npm run dms:scrape-route-details -- --station ${station || 'SFO01'} 获取。`,
+  scrapeHint: 'ZIP 详情还未获取，请联系管理员更新。',
+  scrapeHintTechnical: station => `npm run dms:scrape-route-details -- --station ${station || 'SFO01'}`,
   detailError: code => `无法加载线路详情 (${code})。`,
   detailNetworkError: '无法连接本地服务器 (server_unreachable)。',
 };
@@ -91,7 +110,7 @@ export function pageState({ loading = false, status, data, failed = false } = {}
   if (failed) return { state: 'error', message: profileText.networkError };
   if ((status === 404 && ['snapshot_not_found', 'station_not_found'].includes(data?.error)) ||
       (status === 200 && Array.isArray(data?.rows) && data.rows.length === 0)) {
-    return { state: 'empty', message: profileText.empty };
+    return { state: 'empty', message: profileText.empty, technical: profileText.emptyTechnical };
   }
   if (status === 200 && Array.isArray(data?.rows)) return { state: 'success', message: '' };
   const code = errorCodes.has(data?.error) ? data.error : 'internal_error';
@@ -106,15 +125,16 @@ export function dspOptions(routes, focusStation = null) {
 
 export const routeVolume = row => 'total_volume' in row ? row.total_volume : row.pickup_volume;
 export const zipVolume = row => 'zip_volume' in row ? row.zip_volume : row.pickup_volume_daily;
+export const volumeSourceTitles = { mixed: '部分邮编日报中没有，用 DMS 领件量补足', dms: '日报不可用，显示 DMS 领件量' };
 
 export function decorateVolume(node, value, source, reportDate, zip = false) {
   if (value === null || value === undefined || !Number.isFinite(value)) return;
   if (source === 'daily_report') node.title = `日报 ${reportDate ?? ''}`;
-  const title = source === 'mixed' ? '部分邮编日报中没有，用 DMS 领件量补足'
-    : source === 'dms' ? (zip ? '日报中无此邮编，显示 DMS 领件量' : '日报不可用，显示 DMS 领件量') : null;
+  const title = source === 'mixed' ? volumeSourceTitles.mixed
+    : source === 'dms' ? (zip ? '日报中无此邮编，显示 DMS 领件量' : volumeSourceTitles.dms) : null;
   if (title) {
     const badge = node.ownerDocument.createElement('span');
-    badge.className = 'volume-source'; badge.textContent = source === 'mixed' ? '部分 DMS' : 'DMS'; badge.title = title;
+    badge.className = `volume-source volume-source--${source}`; badge.textContent = source === 'mixed' ? '部分 DMS' : 'DMS'; badge.title = title;
     node.append(badge);
   }
 }

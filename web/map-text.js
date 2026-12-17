@@ -1,5 +1,5 @@
 import { difficultyLevel } from './difficulty.js';
-import { formatUpdated } from './format.js';
+import { formatUpdated, PRODUCT_NAME } from './format.js';
 
 export const mapText = {
   coverageToggle: '地图覆盖率 · 缺少边界的邮编',
@@ -45,7 +45,8 @@ export const mapText = {
   loaded: station => `${station} 线路地图已加载。`, noRoutes: '暂无数据：该站点没有线路邮编。',
   noBoundaries: '暂无已上图边界，请查看缺少边界的邮编清单。', noStations: '暂无数据：没有站点快照。',
   noData: (station, code) => `${station || '所有站点'} 暂无数据 (${code})。`,
-  loadError: (code, station) => `无法加载线路地图 (${code})。${code === 'postal_codes_missing' ? ` 请运行 npm run dms:scrape -- --station ${station}。` : ''}`,
+  loadError: code => code === 'postal_codes_missing' ? '无法加载线路地图：该站点缺少线路邮编数据，请联系管理员更新。' : '无法加载线路地图。',
+  loadErrorTechnical: (code, station) => code === 'postal_codes_missing' ? `${code}\nnpm run dms:scrape -- --station ${station}` : code,
   networkError: '无法从本地服务器加载线路地图 (network_error)。',
   stationsError: '无法从本地服务器加载站点 (network_error)。',
   zipLoading: zip => `正在搜索邮编 ${zip}…`, zipError: code => `邮编搜索失败 (${code})。`,
@@ -64,7 +65,7 @@ export const mapText = {
 
 export function localizeMap(doc) {
   for (const node of doc.querySelectorAll('[data-map-text]')) node.textContent = mapText[node.dataset.mapText];
-  doc.title = `${mapText.title} — NC Ops Console`;
+  doc.title = `${mapText.title} · ${PRODUCT_NAME}`;
   doc.getElementById('map-search').placeholder = mapText.search;
   doc.getElementById('route-map').setAttribute('aria-label', mapText.mapLabel);
   doc.getElementById('map-station').setAttribute('aria-label', mapText.station);

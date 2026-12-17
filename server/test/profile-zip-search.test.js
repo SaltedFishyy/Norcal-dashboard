@@ -23,6 +23,27 @@ const descendants = node => [node, ...node.children.flatMap(descendants)];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const reply = (data, status = 200) => ({ status, json: async () => data });
 
+test('volume note follows visible marked rows and hides for an empty date', async t => {
+  const f = await fixture(t, '?date=2026-11-08');
+  const note = f.e['profile-volume-note'];
+  assert.equal(note.hidden, true);
+  f.state.rows = [
+    { route_id: 1, route_name: 'Alpha', total_volume: 10, total_volume_source: 'dms' },
+    { route_id: 2, route_name: 'Beta', total_volume: 20, total_volume_source: 'mixed' },
+    { route_id: 3, route_name: 'Gamma', total_volume: 30, total_volume_source: 'daily_report' },
+  ];
+  await f.e.retry.listeners.click();
+  assert.equal(note.hidden, false); assert.equal(note.children.length, 2);
+  assert.equal(note.children[0].children[0].attributes['aria-hidden'], 'true');
+  assert.match(note.textContent, /日报不可用，显示 DMS 领件量/);
+  assert.match(note.textContent, /部分邮编日报中没有，用 DMS 领件量补足/);
+  f.e['profile-zip'].value = 'Beta'; f.e['profile-zip'].listeners.input();
+  assert.equal(note.children.length, 1); assert.match(note.textContent, /^部分邮编/);
+  f.e['profile-zip'].value = 'Gamma'; f.e['profile-zip'].listeners.input(); assert.equal(note.hidden, true);
+  f.state.profile = () => reply({ rows: [], total: 0, empty: true });
+  await f.e.retry.listeners.click(); assert.equal(note.hidden, true);
+});
+
 test('PL list renders four columns and retains or falls back selection', async t => {
   const f = await fixture(t);
   f.state.rows = [
@@ -103,7 +124,7 @@ test('PL empty local or DSP filters preserve detail and distinguish an empty sta
   assert.equal(f.e['detail-content'].textContent, dspDetail);
   assert.doesNotMatch(f.e['profile-routes'].textContent + dspDetail, /dms:scrape/);
   f.state.rows = []; await f.e.retry.listeners.click();
-  assert.match(f.e['detail-content'].textContent, /所选站点 暂无数据.*dms:scrape/);
+  assert.match(f.e['detail-content'].textContent, /该站点还没有数据，请联系管理员更新/);
 });
 
 test('PL page has persistent containers and scoped viewport/list CSS', async () => {
@@ -190,6 +211,8 @@ test('DV station change retains a selected day absent from its options', async t
   assert.ok(f.calls.includes('/api/route-profiles?station=MOCKB&date=2026-11-06'));
   assert.equal(f.calls.at(-1), '/api/route-details?route_id=2&date=2026-11-06');
   assert.match(f.e['profile-date'].children.at(-1).textContent, /（空）/);
+  f.e['profile-date'].value = ''; await f.e['profile-date'].listeners.change();
+  assert.equal(f.e['profile-date'].children.some(option => option.value === '2026-11-06'), false);
 });
 let counter = 0;
 async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_data: true }] }, media) {
@@ -198,13 +221,13 @@ async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_
   globalThis.location = { search, href: 'http://localhost/' + search };
   globalThis.history = { replaceState: (_, __, href) => { globalThis.location.href = href; globalThis.location.search = new URL(href).search; } };
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
-  const ids = ['updated', 'total', 'profile-list-title', 'profile-list-columns', 'profile-routes', 'message', 'retry', 'profiles', 'profile-station', 'profile-district', 'profile-dsp', 'profile-zip-form', 'profile-zip', 'profile-zip-result', 'route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary'];
+  const ids = ['updated', 'total', 'profile-list-title', 'profile-list-columns', 'profile-routes', 'profile-volume-note', 'message', 'retry', 'profiles', 'profile-station', 'profile-district', 'profile-dsp', 'profile-zip-form', 'profile-zip', 'profile-zip-result', 'route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary'];
   ids.push('profile-date', 'profile-date-field', 'profile-date-notice', 'profile-date-text', 'profile-date-latest');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   e['profile-sort'] = new Element('select'); e['profile-sort'].value = 'name';
   const button = new Element('button'); e['profile-zip-form'].append(button);
   e.pane = new Element();
-  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
+  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => Object.assign(new Element(tag), { ownerDocument: globalThis.document }), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
   const saved = [], calls = [];
   globalThis.localStorage = { getItem: () => null, setItem: (key, value) => saved.push({ key, value: JSON.parse(value) }) };
   const districts = ['first', 'second', 'unassigned'].map((id, i) => ({ id, name_zh: id, stations: [{ code: ['MOCKA', 'MOCKB', 'MOCKC'][i], has_snapshot: true }] }));
@@ -461,7 +484,7 @@ test('PZ1 latest covered query waits for an already loading target station', asy
   assert.equal(select.value, 'name');
   f.sort('pickup_volume:desc'); assert.deepEqual(order(), ['3', '2']); assert.equal(select.value, 'pickup_volume:desc');
   f.sort('pickup_volume:asc'); assert.deepEqual(order(), ['2', '3']);
-  f.sort('name'); assert.deepEqual(order(), ['2', '3']);
+  f.sort('name'); assert.deepEqual(order(), ['3', '2']);
   f.sort('pickup_volume:desc'); f.sort('pph:desc'); assert.deepEqual(order(), ['2', '3']); assert.equal(select.value, 'pph:desc');
   assert.equal(f.calls.length, initial); assert.equal(f.saved.length, writes);
   f.sort('pickup_volume:desc');
@@ -473,7 +496,7 @@ test('PZ1 latest covered query waits for an already loading target station', asy
 
 });
 
-test('PS1 fresh page defaults to API order with the name option active', async t => {
+test('PS1 fresh page defaults to name order with the name option active', async t => {
   const f = await fixture(t);
   assert.equal(f.e['profile-sort'].value, 'name');
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
@@ -498,4 +521,23 @@ test('RM13c profile presentation retains metric values and filter totals', async
   assert.match(html, /<select id="profile-sort" aria-label="排序"/);
   const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
   assert.ok(css.includes('.profile-page #profile-sort'));
+});
+
+test('profile count reflects search and DSP filters together', async t => {
+  const f = await fixture(t);
+  f.state.rows = [
+    { route_id: 1, route_name: 'Route 10', dsp_name: 'A' },
+    { route_id: 2, route_name: 'Route 9', dsp_name: 'A' },
+    { route_id: 3, route_name: 'Route 9B', dsp_name: 'B' },
+  ];
+  await f.e.retry.listeners.click();
+  const filter = value => { f.e['profile-zip'].value = value; f.e['profile-zip'].listeners.input(); };
+  assert.equal(f.e.total.textContent, '3 \u6761');
+  filter('9'); assert.equal(f.e.total.textContent, '2 / 3 \u6761');
+  f.e['profile-dsp'].value = 'A'; f.e['profile-dsp'].listeners.change();
+  assert.equal(f.e.total.textContent, '1 / 3 \u6761');
+  filter('missing'); assert.equal(f.e.total.textContent, '0 / 3 \u6761');
+  assert.equal(f.e['profile-routes'].textContent, '\u6ca1\u6709\u5339\u914d\u7684\u7ebf\u8def');
+  f.e['profile-dsp'].value = ''; f.e['profile-dsp'].listeners.change();
+  filter(''); assert.equal(f.e.total.textContent, '3 \u6761');
 });

@@ -20,8 +20,10 @@ test('ZV-T4 source badges, report date and untrusted text', () => {
   const zip = makeNode(); decorateVolume(zip, 1, 'dms', null, true);
   assert.equal(zip.children[0].textContent, 'DMS'); assert.equal(zip.children[0].title, '日报中无此邮编，显示 DMS 领件量');
   const route = makeNode(); decorateVolume(route, 1, 'mixed');
+  assert.equal(route.children[0].className, 'volume-source volume-source--mixed');
   assert.equal(route.children[0].textContent, '部分 DMS'); assert.equal(route.children[0].title, '部分邮编日报中没有，用 DMS 领件量补足');
   const dms = makeNode(); decorateVolume(dms, 1, 'dms'); assert.equal(dms.children[0].title, '日报不可用，显示 DMS 领件量');
+  assert.equal(dms.children[0].className, 'volume-source volume-source--dms');
   const report = makeNode(); decorateVolume(report, 0, 'daily_report', '<img src=x>');
   assert.equal(report.title, '日报 <img src=x>'); assert.equal(report.children.length, 0);
   const unsafe = makeNode(); decorateVolume(unsafe, 1, '<img src=x>', '<img src=x>'); assert.equal(unsafe.children.length, 0);

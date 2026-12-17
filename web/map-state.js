@@ -1,3 +1,4 @@
+import { compareRouteName } from './format.js';
 import { palette, routeColor } from './route-colors.js';
 import { difficultyColor, difficultyLevel } from './difficulty.js';
 import { priceColor, priceScale } from './price-scale.js';
@@ -84,8 +85,8 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
 export function searchRoutes(routes, query) {
   const term = query.trim().toLowerCase();
   const matches = routes.filter(route => (route.station + ' · ' + route.route_name).toLowerCase().includes(term))
-    .sort((a, b) => a.route_name.localeCompare(b.route_name));
-  return { exact: term ? matches.find(route => route.route_name.toLowerCase() === term) : undefined, matches };
+    .sort((a, b) => compareRouteName(a.route_name, b.route_name));
+  return { exact: term ? matches.find(route => typeof route.route_name === 'string' && route.route_name.toLowerCase() === term) : undefined, matches };
 }
 
 export function filteredRoutes(routes, query, focusStation = null, dsp = null) {

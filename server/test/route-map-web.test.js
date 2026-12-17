@@ -183,6 +183,7 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
   elements['map-route-items'] = elements['map-routes'];
   elements['map-coverage-panel'].hidden = true;
   const doc = { querySelectorAll: () => [], listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getElementById: id => elements[id], createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }), createElementNS: (_, tag) => new Element(tag) };
+  for (const element of Object.values(elements)) element.ownerDocument = doc;
   elements['route-map'].getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
   elements['route-map'].querySelectorAll = () => [];
   doc.body = new Element('body');
@@ -302,7 +303,7 @@ test('DV-T4 map and ZIP use the selected date, preserve URL context and return t
   assert.equal(e['map-date'].value, '2026-11-08');
   assert.equal(e['map-date-notice'].hidden, false);
   assert.match(e['map-date-text'].textContent, /正在查看 11\/08 的数据/);
-  assert.equal(e['map-date'].children[2].textContent, '11/07（空）');
+  assert.equal(e['map-date'].children.some(option => option.value === '2026-11-07'), false);
   assert.equal(requests.at(-1).url, '/api/route-map/district?district=mock&date=2026-11-08');
   assert.equal(link.getAttribute('href'), '/?district=mock&date=2026-11-08');
   replies.push(reply(200, lookupZip({ profiles: profiles(), boundaries: boundaries(), postalCode: '00002' })));
@@ -340,6 +341,9 @@ test('DV-T4 partial district, empty dates, unknown calendar date and station 404
   assert.equal(other.elements['map-date'].value, '2026-01-01');
   assert.match(other.elements['map-date'].children.at(-1).textContent, /（空）/);
   assert.equal(other.elements['map-message'].textContent, '该日无数据');
+  other.replies.push(other.reply(200, payload()));
+  other.elements['map-date'].value = ''; await other.elements['map-date'].listeners.change();
+  assert.equal(other.elements['map-date'].children.some(option => option.value === '2026-01-01'), false);
 });
 
 test('DV-T4 unavailable calendar hides selector and loads latest', async () => {
@@ -470,7 +474,12 @@ test('map page loading, no data, known errors, retries and network failures clea
     assert.equal(e['map-coverage'].textContent, '—');
     assert.equal(e['map-missing'].children.length, 0);
     assert.doesNotMatch(e['map-message'].textContent, /private|stack/);
-    if (code === 'postal_codes_missing') assert.match(e['map-message'].textContent, /npm run dms:scrape -- --station MOCKA/);
+    if (status !== 404) assert.equal(e['map-message'].children.length, 1);
+    else assert.equal(e['map-message'].children.length, 0);
+    if (code === 'postal_codes_missing') {
+      assert.doesNotMatch(e['map-message'].textContent, /npm|--station|postal_codes_missing/);
+      assert.match(e['map-message'].children[0].children[1].textContent, /postal_codes_missing\nnpm run dms:scrape -- --station MOCKA/);
+    }
     if (status === 404) assert.match(e['map-message'].textContent, /暂无数据/);
   }
   replies.push(new Error('private-path')); await page.loadStation();

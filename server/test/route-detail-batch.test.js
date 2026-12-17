@@ -107,8 +107,9 @@ test('RD3 arguments, defaults and configuration reject unknown, duplicate and il
     assert.equal(parse(), fallback); assert.equal(parse(String(min)), min);
     for (const value of ['', ' ', 'x', '-1', '1.2', String(min - 1), '9007199254740992']) assert.throws(() => parse(value));
   }
-  assert.match(profileText.scrapeHint('MOCK'), /--station MOCK/);
-  assert.match(profileText.scrapeHint(), /--station SFO01/);
+  assert.doesNotMatch(profileText.scrapeHint, /npm|--station/);
+  assert.match(profileText.scrapeHintTechnical('MOCK'), /--station MOCK/);
+  assert.match(profileText.scrapeHintTechnical(), /--station SFO01/);
 });
 
 test('RD3 validates the complete station target list before any click', async () => {

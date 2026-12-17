@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>美西线路画像</title>
+  <title>线路档案 · 美西运营看板</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
   <script type="module" src="/data-status.js"></script>
@@ -31,6 +31,7 @@
           <div class="status" role="status" aria-live="polite"><p id="message">加载中…</p><button id="retry" type="button" hidden>重试</button></div>
           <div class="profile-list-columns" aria-hidden="true"><span>线路</span><span>总单量</span><span>PPH</span><span>难度级</span></div>
           <div id="profile-routes"></div>
+          <p id="profile-volume-note" class="profile-volume-note" hidden></p>
         </section>
       </aside>
       <div class="profile-detail-pane">

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>线路地图 — NC Ops Console</title>
+  <title>线路地图 · 美西运营看板</title>
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/styles.css">
   <script src="/vendor/leaflet/leaflet.js" defer></script>
@@ -46,7 +46,7 @@
         <div id="route-map" role="region" aria-label="线路邮编覆盖地图"></div>
         <div class="map-banners">
     <p id="map-date-notice" class="view-date-notice" role="status" hidden><span id="map-date-text"></span> · <button id="map-date-latest" type="button">回到最新</button> · 首票价格为当前报价<span id="map-date-missing"></span></p>
-    <p id="map-message" role="status" aria-live="polite" data-map-text="loadingStations">正在加载站点…</p>
+    <div id="map-message" role="status" aria-live="polite" data-map-text="loadingStations">正在加载站点…</div>
     <p id="map-basemap-message" role="status" hidden></p>
     <p id="map-warehouse-message" class="warehouse-notice" role="status" aria-live="polite"></p>
     <div id="map-warehouse-notice" class="warehouse-notice" role="status" aria-live="polite"></div>
