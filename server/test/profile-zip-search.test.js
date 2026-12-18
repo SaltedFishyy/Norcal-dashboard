@@ -234,7 +234,7 @@ async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_
   globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => Object.assign(new Element(tag), { ownerDocument: globalThis.document }), createElementNS: (_, tag) => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
   const saved = [], calls = [];
   globalThis.localStorage = { getItem: () => null, setItem: (key, value) => saved.push({ key, value: JSON.parse(value) }) };
-  const districts = ['first', 'second', 'unassigned'].map((id, i) => ({ id, name_zh: id, stations: [{ code: ['MOCKA', 'MOCKB', 'MOCKC'][i], has_snapshot: true }] }));
+  const districts = options.districts || ['first', 'second', 'unassigned'].map((id, i) => ({ id, name_zh: id, stations: [{ code: ['MOCKA', 'MOCKB', 'MOCKC'][i], has_snapshot: true }] }));
   const state = { zip: { status: 'covered', station: 'MOCKB', route_id: 2, route_name: 'Mock B', route: { dsp_name: 'Mock DSP' }, dsp_name: 'Fallback' },
     rows: [{ route_id: 2, route_name: 'Mock B', station: 'MOCKB' }], zips: [{ postal_code: '00123' }], detailStatus: 200, ...options.state };
   globalThis.fetch = async url => {
@@ -529,6 +529,30 @@ test('RM13c profile presentation retains metric values and filter totals', async
   assert.ok(css.includes('.profile-page #profile-sort'));
 });
 
+test('profile local search matches DSP, route and ZIP alongside the DSP filter', async t => {
+  const f = await fixture(t);
+  f.state.rows = [
+    { route_id: 1, route_name: 'Alpha', dsp_name: 'SFO-UNS', postal_codes: ['00123'] },
+    { route_id: 2, route_name: 'UNS route', dsp_name: null, postal_codes: ['00987'] },
+    { route_id: 3, route_name: 'Beta', dsp_name: 'Other', postal_codes: ['12345'] },
+    { route_id: 4, route_name: 'Gamma', postal_codes: ['55555'] },
+  ];
+  await f.e.retry.listeners.click();
+  const filter = value => { f.e['profile-zip'].value = value; f.e['profile-zip'].listeners.input(); };
+  const ids = () => f.e['profile-routes'].children.filter(row => row.attributes['data-route-id']).map(row => row.attributes['data-route-id']).sort();
+  filter('uNs'); assert.deepEqual(ids(), ['1', '2']); assert.equal(f.e.total.textContent, '2 / 4 条');
+  f.e['profile-dsp'].value = 'SFO-UNS'; f.e['profile-dsp'].listeners.change();
+  assert.deepEqual(ids(), ['1']); assert.equal(f.e.total.textContent, '1 / 4 条');
+  f.e['profile-dsp'].value = ''; f.e['profile-dsp'].listeners.change();
+  filter('001'); assert.deepEqual(ids(), ['1']);
+  filter('234'); assert.deepEqual(ids(), []);
+  filter('gamma'); assert.deepEqual(ids(), ['4']);
+  await tick();
+  const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<label for="profile-zip" class="sr-only">搜索线路、DSP 或 ZIP<\/label>/);
+  assert.match(html, /id="profile-zip" placeholder="搜索线路、DSP 或 ZIP"/);
+});
+
 test('profile count reflects search and DSP filters together', async t => {
   const f = await fixture(t);
   f.state.rows = [
@@ -601,4 +625,147 @@ test('UX3 profile URL yields to a newer station change or ZIP search', async t =
     assert.equal(f.calls.filter(url => url.includes('postal_code=00123')).length, 0);
     assert.equal(globalThis.location.search, '?district=first&station=MOCKA');
   }
+});
+
+
+test('PAS-T1 all stations load concurrently, preserve identities and reject stale responses', async t => {
+  const districts = [{ id: 'first', stations: [{ code: 'MOCKA', has_snapshot: true }, { code: 'MOCKB', has_snapshot: true }, { code: 'OFF', has_snapshot: false }] }];
+  const f = await fixture(t, '', undefined, undefined, { districts });
+  assert.equal(f.e['profile-station'].children[0].value, '');
+  assert.match(f.e['profile-station'].children[0].textContent, /\u5168\u90e8\u7ad9\u70b9/);
+  const releases = [];
+  f.state.profile = url => new Promise(resolve => releases.push({ url, resolve }));
+  f.e['profile-station'].value = '';
+  const pending = f.e['profile-station'].listeners.change();
+  await tick();
+  assert.equal(releases.length, 2);
+  assert.ok(f.calls.includes('/api/snapshot-days?district=first'));
+  for (const item of releases) {
+    const station = item.url.includes('MOCKA') ? 'MOCKA' : 'MOCKB';
+    item.resolve(reply({ rows: [{ station, route_id: 2, route_name: station }], total: 1 }));
+  }
+  await pending; await tick();
+  assert.equal(f.e.total.textContent, '2 \u6761');
+  const list = f.e['profile-routes'].children.filter(row => row.attributes['data-route-id']);
+  assert.equal(list.length, 2);
+  await list[1].listeners.click();
+  assert.equal(list[0].attributes['aria-pressed'], 'false');
+  assert.equal(list[1].attributes['aria-pressed'], 'true');
+  assert.ok(f.saved.every(item => item.value.station));
+  releases.length = 0;
+  const old = f.e.retry.listeners.click(); await tick();
+  f.state.profile = () => reply({ rows: [{ station: 'MOCKA', route_id: 7 }], total: 1 });
+  f.e['profile-station'].value = 'MOCKA'; await f.e['profile-station'].listeners.change();
+  for (const item of releases) item.resolve(reply({ rows: [{ station: 'MOCKB', route_id: 9 }], total: 1 }));
+  await old; await tick();
+  assert.equal(f.e['profile-routes'].children[0].attributes['data-route-id'], '7');
+});
+
+test('PAS-T1 all stations tolerate failures and use selected date', async t => {
+  const districts = [{ id: 'first', stations: [{ code: 'MOCKA', has_snapshot: true }, { code: 'MOCKB', has_snapshot: true }] }];
+  const f = await fixture(t, '?date=2026-11-08', undefined, undefined, { districts });
+  f.state.profile = url => url.includes('MOCKA') ? reply({ rows: [{ station: 'MOCKA', route_id: 1 }], total: 1 }) : reply({}, 500);
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change(); await tick();
+  assert.equal(f.e.total.textContent, '1 \u6761');
+  assert.equal(f.calls.filter(url => url.includes('/api/route-profiles') && url.includes('date=2026-11-08')).length, 3);
+  f.state.profile = () => reply({}, 500); await f.e.retry.listeners.click();
+  assert.equal(f.e.retry.hidden, false);
+});
+
+
+test('PAS-T2 all-station rendering, status retry, filters and update tooltip', async t => {
+  const codes = ['SFO01', 'OAR01', 'EMPTY', 'ERROR'];
+  const districts = [{ id: 'first', stations: codes.map(code => ({ code, has_snapshot: true })) }];
+  const f = await fixture(t, '?date=2026-11-08', undefined, undefined, { districts });
+  const times = ['2026-12-01T12:00:00Z', '2026-12-02T12:00:00Z'];
+  f.state.profile = url => {
+    if (url.includes('EMPTY')) return reply({ rows: [], total: 0, empty: true });
+    if (url.includes('ERROR')) return reply({}, 500);
+    const first = url.includes('SFO01');
+    return reply({ rows: [{ station: first ? 'SFO01' : 'OAR01', route_id: first ? 1 : 2, route_name: first ? 'Alpha' : 'Beta', dsp_name: first ? 'One' : 'Two', postal_codes: [first ? '00123' : '00987'] }], total: 1, fetched_at: times[first ? 0 : 1] });
+  };
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change(); await tick();
+  const list = () => f.e['profile-routes'].children;
+  const headings = () => list().filter(node => node.className === 'profile-station-group').map(node => node.textContent);
+  assert.equal(f.e['profile-list-title'].textContent, '全部站点 线路');
+  assert.deepEqual(headings(), codes);
+  const statuses = list().filter(node => node.className === 'profile-station-status');
+  assert.equal(statuses[0].textContent, '该日无数据');
+  assert.equal(statuses[1].ownText, '加载失败');
+  assert.equal(statuses[1].children[0].textContent, '重试');
+  const { formatUpdated } = await import('../../web/format.js');
+  assert.equal(f.e.updated.title, `SFO01 ${formatUpdated(times[0])} · OAR01 ${formatUpdated(times[1])}`);
+  const before = f.calls.filter(url => url.startsWith('/api/route-profiles')).length;
+  await statuses[1].children[0].listeners.click(); await tick();
+  assert.equal(f.calls.filter(url => url.startsWith('/api/route-profiles')).length, before + 4);
+  f.e['profile-dsp'].value = 'One'; f.e['profile-dsp'].listeners.change(); await tick();
+  assert.deepEqual(headings(), ['SFO01']); assert.equal(f.e.total.textContent, '1 / 2 条');
+  f.e['profile-dsp'].value = ''; f.e['profile-dsp'].listeners.change(); await tick();
+  f.e['profile-zip'].value = 'beta'; f.e['profile-zip'].listeners.input(); await tick();
+  assert.deepEqual(headings(), ['OAR01']); assert.equal(f.e.total.textContent, '1 / 2 条');
+});
+
+test('profile header uses the measured list gutter after rendering', async t => {
+  const f = await fixture(t);
+  const list = f.e['profile-routes'], header = f.e['profile-list-columns'];
+  header.style.setProperty = (name, value) => { header.style[name] = value; };
+  list.offsetWidth = 400; list.clientWidth = 390;
+  f.e['profile-zip'].listeners.input();
+  assert.equal(header.style['--profile-scrollbar'], '10px');
+  list.clientWidth = 400;
+  f.e['profile-zip'].listeners.input();
+  assert.equal(header.style['--profile-scrollbar'], '0px');
+  const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(css, /#profile-routes \{[^}]*scrollbar-gutter: stable/);
+  assert.match(css, /\.profile-list-columns \{[^}]*padding-right: calc\(12px \+ var\(--profile-scrollbar, 0px\)\)/);
+  assert.match(app, /addEventListener\?\.\('resize', syncProfileScrollbar\)/);
+});
+
+test('PAS-T3 ZIP and owner choices stay in all stations, including DSP mismatch', async t => {
+  const districts = [{ id: 'first', stations: ['MOCKA', 'MOCKB'].map(code => ({ code, has_snapshot: true })) }];
+  const f = await fixture(t, '', undefined, undefined, { districts });
+  f.state.profile = url => {
+    const station = url.includes('MOCKA') ? 'MOCKA' : 'MOCKB';
+    return reply({ rows: [{ station, route_id: 2, route_name: station, dsp_name: station }], total: 1 });
+  };
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change(); await tick();
+  const count = f.calls.filter(url => url.startsWith('/api/route-profiles')).length;
+  await f.submit();
+  assert.equal(f.e['profile-station'].value, '');
+  assert.equal(f.e['profile-list-title'].textContent, '全部站点 线路');
+  assert.equal(f.calls.filter(url => url.startsWith('/api/route-profiles')).length, count);
+  assert.equal(f.e['profile-routes'].children.filter(row => row.className.includes('zip-target-row'))[0].children[0].children[0].textContent, 'MOCKB');
+  assert.equal(f.calls.at(-1), '/api/route-details?route_id=2');
+  assert.match(f.e['detail-summary'].children[0].attributes.href, /station=MOCKB/);
+  f.e['profile-dsp'].value = 'MOCKA'; f.e['profile-dsp'].listeners.change(); await tick();
+  f.state.zip = { status: 'multi_station', owners: [{ station: 'MOCKB', route_id: 2, route_name: 'MOCKB' }] };
+  await f.submit(); await f.e['profile-zip-result'].children[0].listeners.click();
+  assert.match(f.result(), /不在当前 DSP 筛选/);
+  await f.e['profile-zip-result'].children[0].listeners.click();
+  assert.equal(f.e['profile-station'].value, '');
+  assert.ok(f.e['profile-routes'].children.some(row => row.className.includes('zip-target-row')));
+  assert.equal(f.calls.filter(url => url.startsWith('/api/route-profiles')).length, count);
+});
+
+test('PAS-T3 cross-district ZIP switches and returning to a station retains its route', async t => {
+  const districts = [{ id: 'first', stations: ['MOCKA', 'MOCKB'].map(code => ({ code, has_snapshot: true })) },
+    { id: 'second', stations: [{ code: 'MOCKC', has_snapshot: true }] }];
+  const f = await fixture(t, '', undefined, undefined, { districts });
+  f.state.profile = url => {
+    const station = url.includes('MOCKB') ? 'MOCKB' : url.includes('MOCKC') ? 'MOCKC' : 'MOCKA';
+    return reply({ rows: [{ station, route_id: 1, route_name: 'Alpha' }, { station, route_id: 2, route_name: 'Beta' }], total: 2 });
+  };
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change(); await tick();
+  const target = f.e['profile-routes'].children.filter(row => row.attributes['data-route-id'] === '2')[1];
+  await target.listeners.click();
+  assert.match(f.e['detail-summary'].children[0].attributes.href, /station=MOCKB/);
+  f.e['profile-station'].value = 'MOCKB'; await f.e['profile-station'].listeners.change();
+  assert.equal(f.e['profile-routes'].children[1].attributes['aria-pressed'], 'true');
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change(); await tick();
+  f.state.zip = { status: 'covered', station: 'MOCKC', route_id: 2 };
+  await f.submit();
+  assert.equal(f.e['profile-district'].value, 'second');
+  assert.equal(f.e['profile-station'].value, 'MOCKC');
+  assert.ok(f.calls.includes('/api/route-profiles?station=MOCKC'));
 });

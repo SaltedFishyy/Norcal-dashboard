@@ -2,6 +2,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = name => readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
+test('profile list metric columns are centered with symmetric marker space', async () => {
+  const css = await source('styles.css');
+  assert.match(css, /\.profile-page \.profile-list-columns span:nth-child\(2\), \.profile-page \.profile-list-columns span:nth-child\(3\) \{ text-align: center; \}/);
+  assert.match(css, /\.profile-page \.profile-list-columns span:last-child \{ text-align: center; \}/);
+  assert.match(css, /\.profile-page \.profile-route-pickup, \.profile-page \.profile-route-pph \{ text-align: center; font-variant-numeric: tabular-nums; \}/);
+  assert.match(css, /\.profile-page \.profile-route-pickup \{ padding-left: 14px; \}/);
+  assert.match(css, /\.profile-list-columns \{[^}]*padding-right: calc\(12px \+ var\(--profile-scrollbar, 0px\)\)/);
+  assert.match(css, /#profile-routes \{[^}]*scrollbar-gutter: stable/);
+  assert.match(css, /@media \(max-width: 750px\) \{\s*\.profile-page \.profile-route-pickup \{ padding-left: 0; padding-right: 0; \}\s*\.profile-page \.profile-route-pickup > \.volume-source \{ top: -10px; transform: none; \}\s*\}/);
+});
 test('ZIP map links stay in the cell layout with a fixed click target', async () => {
   const css = await source('styles.css');
   assert.match(css, /\.profile-page \.pl-zips td:last-child \{ display: flex; align-items: center; justify-content: center; gap: 6px; \}/);

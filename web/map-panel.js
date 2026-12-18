@@ -92,7 +92,9 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
       const button = text('button', ''); button.type = 'button'; button.className = 'map-route';
       button.setAttribute('aria-pressed', String(selection.route !== null && selection.route.route_id === route.route_id));
       const swatch = text('span', '', 'map-swatch'); swatch.style.backgroundColor = modeColor(route, colorMode, routeColors, groupColors);
-      const name = query && !focusStation ? route.station + ' · ' + route.route_name : route.route_name;
+      const hasStationPrefix = route.station != null && route.route_name != null && String(route.route_name).startsWith(String(route.station));
+      const name = query && !focusStation && !groups && !(colorMode === 'dsp' && hasStationPrefix)
+        ? route.station + ' · ' + route.route_name : route.route_name;
       const owner = formatValue(route.dsp_name), pph = formatNumber(route.pph, 2, 2), volume = formatNumber(routeVolume(route), 0);
       const info = text('span', '', 'map-route-info');
       const ownerLine = text('span', owner + ' · ' + t.pph + ' ', 'map-route-owner');

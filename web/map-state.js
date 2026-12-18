@@ -85,7 +85,8 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
 
 export function searchRoutes(routes, query) {
   const term = query.trim().toLowerCase();
-  const matches = routes.filter(route => (route.station + ' · ' + route.route_name).toLowerCase().includes(term))
+  const matches = routes.filter(route => (route.station + ' · ' + route.route_name).toLowerCase().includes(term)
+    || (typeof route.dsp_name === 'string' && route.dsp_name.toLowerCase().includes(term)))
     .sort((a, b) => compareRouteName(a.route_name, b.route_name));
   return { exact: term ? matches.find(route => typeof route.route_name === 'string' && route.route_name.toLowerCase() === term) : undefined, matches };
 }

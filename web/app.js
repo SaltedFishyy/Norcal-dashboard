@@ -2,6 +2,7 @@ import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNa
 import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, renderVolumeNote, appendTechnical, PRODUCT_NAME } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
+import { mergeProfiles, rowKey, profileGroups, stationUpdateTitle } from './profile-all-stations.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
 
 document.title = `线路档案 · ${PRODUCT_NAME}`;
@@ -52,12 +53,12 @@ async function loadDays() {
   dateSelect.disabled = true; dateField.hidden = true;
   if (!selected.station) return;
   try {
-    const response = await fetch(apiUrl('/api/snapshot-days', { station: selected.station }), { cache: 'no-store' });
+    const response = await fetch(apiUrl('/api/snapshot-days', (allStations ? { district: selected.district } : { station: selected.station })), { cache: 'no-store' });
     const data = await response.json();
     if (current !== daysSequence) return;
     if (response.status !== 200 || data.available === false || !Array.isArray(data.days)) throw Error('unavailable');
     snapshotDays = data.days;
-    if (viewDate && renderedData?.empty === true) showEmptyDate();
+    if (viewDate && renderedData?.empty === true && !renderedData.all) showEmptyDate();
     renderDateOptions();
     dateSelect.disabled = false; dateField.hidden = false;
   } catch {
@@ -74,7 +75,7 @@ dateSelect?.addEventListener('change', () => changeDate(dateSelect.value || null
 document.getElementById('profile-date-latest')?.addEventListener('click', () => changeDate(null));
 updateDateView();
 let dsp = null;
-let districts = [], selected = {}, stationsLoaded = false, sequence = 0;
+let districts = [], selected = {}, stationsLoaded = false, sequence = 0, allStations = false;
 let renderedData, pendingLoad, renderedRows = new Map(), zipSequence = 0;
 let selectedRoute = null, localFilter = '', highlightedRoute = null;
 let detailZip = null, detailNeedsRefresh = false, initialLinkPending = true;
@@ -100,6 +101,10 @@ function node(tag, text, className) {
 function syncSelection() {
   for (const [id, { button }] of renderedRows) button.setAttribute('aria-pressed', String(id === selectedRoute));
 }
+function syncProfileScrollbar() {
+  document.querySelector?.('.profile-list-columns')?.style.setProperty?.('--profile-scrollbar', `${rows.offsetWidth - rows.clientWidth}px`);
+}
+globalThis.addEventListener?.('resize', syncProfileScrollbar);
 function selectRoute(id, options = {}) {
   const target = renderedRows.get(String(id));
   if (!target) return;
@@ -124,16 +129,17 @@ zipInput?.addEventListener('input', () => {
 
 function render(result, data) {
   if (volumeNote) { volumeNote.hidden = true; volumeNote.replaceChildren(); }
-  const emptyDate = Boolean(viewDate && data?.empty === true);
+  if (data?.all && result.state === 'empty') result = { state: 'success', message: '' };
+  const emptyDate = Boolean(viewDate && data?.empty === true && !data?.all);
   const columns = document.querySelector?.('.profile-list-columns');
   if (columns) columns.hidden = emptyDate;
   const title = document.getElementById('detail-title');
   if (title) title.hidden = emptyDate;
-  if (listTitle) listTitle.textContent = stationSelect.value ? `${stationSelect.value} 线路` : '线路';
+  if (listTitle) listTitle.textContent = data?.all || allStations ? '全部站点 线路' : stationSelect.value ? `${stationSelect.value} 线路` : '线路';
   if (dspSelect) dspSelect.disabled = true;
   message.replaceChildren();
   message.textContent = viewDate && data?.empty === true ? '该日无数据' : result.message;
-  if (!(viewDate && data?.empty === true)) appendTechnical(message, result.technical);
+  if (!emptyDate) appendTechnical(message, result.technical);
   profiles.setAttribute('aria-busy', String(result.state === 'loading'));
   retry.hidden = result.state !== 'error' && !(result.state === 'empty' && !viewDate);
   rows.replaceChildren();
@@ -146,11 +152,14 @@ function render(result, data) {
     selectedRoute = null; highlightedRoute = null;
     clearRouteDetail(viewDate && data?.empty === true ? '该日无数据' : result.message);
     if (emptyDate) showEmptyDate();
-    if (!(result.state === 'empty' && data?.rows)) return;
+    if (!(result.state === 'empty' && data?.rows) && !(data?.all && data?.rows)) return;
   }
   updated.textContent = formatUpdated(data.fetched_at);
   if (snapshot) snapshot.title = `更新于 ${updated.textContent}`;
-  if (updated.textContent !== '—') updated.title = data.fetched_at;
+  if (updated.textContent !== '—') {
+    if (data.all) updated.title = stationUpdateTitle(data.stations, formatUpdated);
+    else updated.title = data.fetched_at;
+  }
   const options = dspOptions(data.rows);
   if (!options.includes(dsp)) dsp = null;
   if (dspSelect) {
@@ -164,43 +173,60 @@ function render(result, data) {
   }
   const dspRows = data.rows.filter(row => dsp === null || (typeof row.dsp_name === 'string' && row.dsp_name.trim() === dsp));
   const visibleRows = dspRows.filter(row => !localFilter || String(row.route_name || '').toLowerCase().includes(localFilter)
+    || String(row.dsp_name || '').toLowerCase().includes(localFilter)
     || row.postal_codes?.some(zip => String(zip).startsWith(localFilter)));
   total.textContent = (dsp === null && !localFilter ? formatNumber(data.total) : `${formatNumber(visibleRows.length)} / ${formatNumber(data.total)}`) + ' 条';
   renderedData = data;
-  if (result.state !== 'success') return;
+  if (result.state !== 'success' && !data.all) return;
   const fragment = document.createDocumentFragment();
-  for (const row of sortRows(visibleRows, sort)) {
-    const id = String(row.route_id);
-    const button = node('button', undefined, 'profile-route'); button.type = 'button';
-    button.setAttribute('data-route-id', id);
-    const info = node('span', undefined, 'profile-route-info');
-    const owner = `${formatValue(row.dsp_name)}，${formatNumber(Array.isArray(row.postal_codes) ? row.postal_codes.length : null)} 个 ZIP`;
-    info.append(node('strong', formatValue(row.route_name), 'profile-route-title'), node('small', owner, 'profile-route-owner'));
-    const volume = node('span', formatNumber(routeVolume(row), 0, 0), 'profile-route-pickup');
-    decorateVolume(volume, routeVolume(row), row.total_volume_source, row.total_volume_report_date);
-    const pph = node('span', formatNumber(row.pph, 2, 2), 'profile-route-pph');
-    const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', gradeClass(level));
-    badge.title = formatValue(row.route_difficulty);
-    badge.setAttribute('aria-label', `难度 ${level || '—'}`);
-    button.append(info, volume, pph, badge);
-    if (id === highlightedRoute) button.className += ' zip-target-row';
-    renderedRows.set(id, { row, button });
-    button.addEventListener('click', () => {
-      invalidateZip(); clearZipHighlight();
-      const detail = selectRoute(id);
-      if (globalThis.matchMedia?.('(max-width: 750px)').matches) {
-        document.querySelector('.profile-detail-pane').scrollIntoView({
-          block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-        });
+  const groups = data.all ? profileGroups(data.stations, visibleRows, sortRows, sort, dsp !== null || Boolean(localFilter))
+    : [{ rows: sortRows(visibleRows, sort) }];
+  for (const group of groups) {
+    if (data.all) {
+      fragment.append(node('h3', group.code, 'profile-station-group'));
+      if (!group.rows.length) {
+        const status = node('p', group.status === 'empty' ? '该日无数据' : '加载失败', 'profile-station-status');
+        if (group.status === 'error') {
+          const button = node('button', '重试'); button.type = 'button';
+          button.addEventListener('click', () => load()); status.append(button);
+        }
+        fragment.append(status);
       }
-      return detail;
-    });
-    fragment.append(button);
+    }
+    for (const row of group.rows) {
+      const id = rowKey(row, data.all);
+      const button = node('button', undefined, 'profile-route'); button.type = 'button';
+      button.setAttribute('data-route-id', String(row.route_id));
+      const info = node('span', undefined, 'profile-route-info');
+      const owner = `${formatValue(row.dsp_name)}，${formatNumber(Array.isArray(row.postal_codes) ? row.postal_codes.length : null)} 个 ZIP`;
+      info.append(node('strong', formatValue(row.route_name), 'profile-route-title'), node('small', owner, 'profile-route-owner'));
+      const volume = node('span', formatNumber(routeVolume(row), 0, 0), 'profile-route-pickup');
+      decorateVolume(volume, routeVolume(row), row.total_volume_source, row.total_volume_report_date);
+      const pph = node('span', formatNumber(row.pph, 2, 2), 'profile-route-pph');
+      const level = difficultyLevel(row.route_difficulty), badge = node('span', level || '—', gradeClass(level));
+      badge.title = formatValue(row.route_difficulty);
+      badge.setAttribute('aria-label', `难度 ${level || '—'}`);
+      button.append(info, volume, pph, badge);
+      if (id === highlightedRoute) button.className += ' zip-target-row';
+      renderedRows.set(id, { row, button });
+      button.addEventListener('click', () => {
+        invalidateZip(); clearZipHighlight();
+        const detail = selectRoute(id);
+        if (globalThis.matchMedia?.('(max-width: 750px)').matches) {
+          document.querySelector('.profile-detail-pane').scrollIntoView({
+            block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          });
+        }
+        return detail;
+      });
+      fragment.append(button);
+    }
   }
   rows.append(fragment);
+  syncProfileScrollbar();
   renderVolumeNote(volumeNote, visibleRows, row => row.total_volume_source);
   if (renderedRows.size) selectRoute(renderedRows.has(selectedRoute) ? selectedRoute : renderedRows.keys().next().value);
-  else rows.append(node('p', profileText.noMatchingRoutes));
+  else if (!data.all || !groups.length) rows.append(node('p', profileText.noMatchingRoutes));
 
 }
 
@@ -237,10 +263,25 @@ async function loadProfiles(onStart) {
   render(pageState({ loading: true }));
   if (!selected.station) { render({ state: 'empty', message: '暂无数据：该片区没有站点快照。' }); return; }
   try {
-    const response = await fetch(apiUrl('/api/route-profiles', { station: stationSelect.value }, viewDate), { cache: 'no-store' });
-    const data = await response.json();
+    let status, data;
+    if (allStations) {
+      const stations = districts.find(item => item.id === selected.district).stations.filter(item => item.has_snapshot);
+      const results = await Promise.all(stations.map(async station => {
+        try {
+          const response = await fetch(apiUrl('/api/route-profiles', { station: station.code }, viewDate), { cache: 'no-store' });
+          const payload = await response.json();
+          if (response.status !== 200 || !Array.isArray(payload?.rows)) throw Error('unavailable');
+          return { code: station.code, data: payload };
+        } catch { return { code: station.code }; }
+      }));
+      data = mergeProfiles(results);
+      status = data.stations.every(station => station.status === 'error') ? 500 : 200;
+    } else {
+      const response = await fetch(apiUrl('/api/route-profiles', { station: selected.station }, viewDate), { cache: 'no-store' });
+      data = await response.json(); status = response.status;
+    }
     if (current === sequence) {
-      render(pageState({ status: response.status, data }), data);
+      render(pageState({ status, data }), data);
       return renderedData;
     }
   } catch {
@@ -262,7 +303,7 @@ async function start() {
     districts = data.districts;
     selected = chooseSelection({ districts, urlDistrict: params.get('district'), urlStation: params.get('station'), saved: readSelection(undefined, districts) });
     populateDistricts(document, districtSelect, districts); districtSelect.value = selected.district;
-    populateStations(document, stationSelect, districts.find(item => item.id === selected.district)); stationSelect.value = selected.station || '';
+    populateProfileStations();
     stationsLoaded = true;
     const routeParam = params.get('route'), zipParam = params.get('zip');
     const route = /^[1-9]\d*$/.test(routeParam || '') && Number.isSafeInteger(Number(routeParam)) ? routeParam : null;
@@ -288,16 +329,27 @@ async function start() {
     }
   }
 }
+function populateProfileStations() {
+  const district = districts.find(item => item.id === selected.district);
+  populateStations(document, stationSelect, district, Boolean(district?.stations.some(station => station.has_snapshot)));
+  stationSelect.value = allStations ? '' : selected.station || '';
+}
 async function switchTo({ district, station }) {
+  const previousRow = allStations && station ? renderedRows.get(selectedRoute)?.row : null;
   localFilter = ''; if (zipInput) zipInput.value = '';
-  selected = station === undefined
+  allStations = station === '';
+  selected = allStations ? selected : station === undefined
     ? chooseSelection({ districts, urlDistrict: district, saved: selected })
     : { district, station };
   districtSelect.value = selected.district;
-  populateStations(document, stationSelect, districts.find(item => item.id === selected.district)); stationSelect.value = selected.station || '';
+  populateProfileStations();
   saveSelection(undefined, selected);
   clearRouteDetail();
-  return loadStation();
+  const loaded = await loadStation();
+  if (loaded && previousRow?.station === station && selected.district === district && selected.station === station && !allStations) {
+    await selectRoute(String(previousRow.route_id));
+  }
+  return loaded;
 }
 function invalidateZip() {
   zipSequence++;
@@ -333,11 +385,11 @@ async function locateZip(owner, data, zip, current) {
   if (current !== zipSequence) return;
   const district = districts.find(item => item.stations.some(item => item.code === owner.station));
   if (!district) { zipFeedback(`该 ZIP 属于 ${owner.station}，但当前片区配置中没有这个站点`); return; }
-  if (selected.district !== district.id || selected.station !== owner.station) {
+  if (selected.district !== district.id || (!allStations && selected.station !== owner.station)) {
     await switchTo({ district: district.id, station: owner.station });
   } else await pendingLoad;
   if (current !== zipSequence) return;
-  const row = renderedData?.rows.find(row => String(row.route_id) === String(owner.route_id));
+  const row = renderedData?.rows.find(row => String(row.route_id) === String(owner.route_id) && (!allStations || row.station === owner.station));
   if (!row) { zipFeedback(viewDate ? '该日数据中找不到该线路' : '当前快照中找不到该线路'); return; }
   localFilter = ''; zipInput.value = '';
   render(pageState({ status: 200, data: renderedData }), renderedData);
@@ -353,12 +405,12 @@ async function locateZip(owner, data, zip, current) {
       if (current !== zipSequence) return;
       dsp = null; if (dspSelect) dspSelect.value = '';
       render(pageState({ status: 200, data: renderedData }), renderedData);
-      await highlightZipRoute(owner.route_id, parts, zip, current);
+      await highlightZipRoute(rowKey(row, allStations), parts, zip, current);
     });
     zipResult.append(button);
     return;
   }
-  await highlightZipRoute(owner.route_id, parts, zip, current);
+  await highlightZipRoute(rowKey(row, allStations), parts, zip, current);
 }
 async function highlightZipRoute(routeId, parts, zip, current) {
   if (current !== zipSequence) return;

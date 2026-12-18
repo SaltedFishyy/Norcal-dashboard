@@ -54,6 +54,23 @@ test('RM2 route search trims, ignores case, sorts matches and identifies exact m
 });
 
 
+test('route search matches DSP names across stations while preserving route and ZIP behavior', async () => {
+  const { filteredRoutes } = await import('../../web/map-state.js');
+  const routes = [
+    { station: 'SFO', route_name: 'SFO-001', dsp_name: 'SFO-UNS' },
+    { station: 'SCK', route_name: 'SCK-002', dsp_name: 'SCK-UNS' },
+    { station: 'SFO', route_name: 'SFO-003', dsp_name: null },
+    { station: 'SFO', route_name: 'SFO-004' },
+  ];
+  assert.deepEqual(filteredRoutes(routes, 'uNs', 'SFO').matches, [routes[1], routes[0]]);
+  assert.equal(searchRoutes(routes, 'SFO-UNS').exact, undefined);
+  assert.equal(searchRoutes(routes, 'sfo-003').exact, routes[2]);
+  assert.deepEqual(searchRoutes(routes, '004').matches, [routes[3]]);
+  assert.deepEqual(searchRoutes(routes, 'missing').matches, []);
+  assert.deepEqual(filteredRoutes(routes, '12345', 'SFO').matches, [routes[0], routes[2], routes[3]]);
+});
+
+
 test('RM5 difficulty style table preserves semantic colors, borders and selection rules', async () => {
   const { difficultyColor } = await import('../../web/difficulty.js');
   const properties = { route_id: 1, postal_code: '00002', route_difficulty: 'S级 极难',

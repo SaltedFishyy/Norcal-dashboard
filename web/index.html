@@ -25,7 +25,7 @@
     <div class="profile-layout">
       <aside class="profile-sidebar" aria-label="线路">
         <div class="profile-list-heading"><h2><span id="profile-list-title">线路</span> <small id="total">—</small></h2><select id="profile-sort" aria-label="排序" title="首票价格 0–1(lb) / Quotation for the First Parcel 0–1(lb)"><option value="name">线路名</option><option value="pickup_volume:desc">总单量 多→少</option><option value="pickup_volume:asc">总单量 少→多</option><option value="pph:desc">PPH 高→低</option><option value="pph:asc">PPH 低→高</option><option value="price:desc">首票价格 高→低</option><option value="price:asc">首票价格 低→高</option><option value="route_difficulty:desc">难度 难→易</option><option value="route_difficulty:asc">难度 易→难</option></select></div>
-        <form id="profile-zip-form"><label for="profile-zip" class="sr-only">搜索线路或 ZIP</label><input id="profile-zip" placeholder="搜索线路或 ZIP" autocomplete="off"><button type="submit" aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg></button></form>
+        <form id="profile-zip-form"><label for="profile-zip" class="sr-only">搜索线路、DSP 或 ZIP</label><input id="profile-zip" placeholder="搜索线路、DSP 或 ZIP" autocomplete="off"><button type="submit" aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg></button></form>
         <div id="profile-zip-result" role="status" aria-live="polite"></div>
         <section id="profiles" aria-label="线路列表" aria-busy="true">
           <div class="status" role="status" aria-live="polite"><p id="message">加载中…</p><button id="retry" type="button" hidden>重试</button></div>

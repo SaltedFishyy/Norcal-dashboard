@@ -30,7 +30,7 @@ export const mapText = {
   invalidDetail: '线路详情文件无效，ZIP 难度不可用',
   title: '线路地图', station: '站点', route: '线路', zip: '邮编', zipLabel: 'ZIP', dsp: 'DSP', experiencedPph: '熟手 PPH', pickupDaily: '总单量', pickupVolume: '总单量', pph: 'PPH',
   profiles: '线路档案', snapshot: 'DMS 快照，非实时数据', updated: '数据更新时间', topUpdated: '更新于',
-  search: '搜索线路编号或邮编', zipHint: '输入完整 5 位邮编可搜索邮编', noMatch: '未找到匹配线路',
+  search: '搜索线路、DSP 或邮编', zipHint: '输入完整 5 位邮编可搜索邮编', noMatch: '未找到匹配线路',
   fit: '定位站点', clear: '清除选择', summary: '线路概览', currentZip: '当前邮编',
   zoomIn: '放大', zoomOut: '缩小',
   coverage: '地图覆盖率', missing: '缺少边界的邮编', reason: '原因', retry: '重试',

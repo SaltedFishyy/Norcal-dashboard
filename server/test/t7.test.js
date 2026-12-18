@@ -247,7 +247,7 @@ test('T7 frontend structure and safe rendering use no external resources', async
   assert.doesNotMatch(html, /style=|<script(?![^>]*src=)/);
   for (const source of sources) assert.doesNotMatch(source, /https?:\/\/|Daily Volume/);
   assert.doesNotMatch(app, /innerHTML|address_type_distribution|parse_errors/);
-  assert.match(app, /apiUrl\('\/api\/route-profiles', \{ station: stationSelect.value \}, viewDate\)/);
+  assert.match(app, /apiUrl\('\/api\/route-profiles', \{ station: selected.station \}, viewDate\)/);
   assert.doesNotMatch(app, /station=SFO01/);
   assert.match(app, /updated.title = data.fetched_at/);
   assert.match(css, /overflow-x: auto/);
@@ -373,7 +373,7 @@ test('T7 app renders name order and text safely, and handles retries and failure
   }
   assert.equal(requests, 15);
   assert.equal(elements['profile-station'].value, 'MOCKA');
-  assert.deepEqual(elements['profile-station'].children.map(option => option.value), ['MOCKA', 'MOCKB']);
+  assert.deepEqual(elements['profile-station'].children.map(option => option.value), ['', 'MOCKA', 'MOCKB']);
   elements['profile-station'].value = 'MOCKB';
   reply = { status: 200, json: async () => ({ total: 0, rows: [] }) };
   await elements['profile-station'].listeners.change();
@@ -467,9 +467,9 @@ test('DS Profile district changes filter stations, disable missing snapshots and
   globalThis.fetch = async url => { requests.push(url); return { status: 200, json: async () => url === '/api/districts' ? { districts } : { total: 0, rows: [] } }; };
   await import('../../web/app.js?district-change'); await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements['profile-district'].children.length, 2); assert.equal(elements['profile-station'].value, 'SFO01');
-  assert.equal(elements['profile-station'].children[1].disabled, true); assert.equal(writes.length, 0);
+  assert.equal(elements['profile-station'].children[2].disabled, true); assert.equal(writes.length, 0);
   elements['profile-district'].value = 'two'; await elements['profile-district'].listeners.change();
-  assert.equal(elements['profile-station'].value, 'LAX01'); assert.deepEqual(elements['profile-station'].children.map(node => node.value), ['LAX01']);
+  assert.equal(elements['profile-station'].value, 'LAX01'); assert.deepEqual(elements['profile-station'].children.map(node => node.value), ['', 'LAX01']);
   assert.equal(requests.at(-1), '/api/route-profiles?station=LAX01'); assert.deepEqual(writes, ['nc-ops-console.selection']);
   assert.deepEqual(JSON.parse(values.get('nc-ops-console.selection')), { district: 'two', station: 'LAX01' });
 });

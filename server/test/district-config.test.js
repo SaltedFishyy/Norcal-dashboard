@@ -159,5 +159,5 @@ test('SC1-11 Route Profile selectors extend from real config and handle empty sn
   const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /<select id="profile-dsp" disabled>/);
   e['profile-district'].value = 'north-cal'; await e['profile-district'].listeners.change();
-  assert.deepEqual(e['profile-station'].children.map(o => o.value), north.stations);
+  assert.deepEqual(e['profile-station'].children.map(o => o.value), ['', ...north.stations]);
 });

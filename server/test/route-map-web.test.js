@@ -27,7 +27,8 @@ test('RM13 map presentation keeps warnings visible and the responsive layout sta
   assert.match(block, /\.map-mode button\[aria-pressed="true"\]/);
 
   const html = await fs.readFile(new URL('../../web/map.html', import.meta.url), 'utf8');
-  assert.match(html, /placeholder="搜索线路编号或邮编"/);
+  assert.match(html, /placeholder="搜索线路、DSP 或邮编"/);
+  assert.match(html, /<label[^>]*>搜索线路、DSP 或邮编<\/label>/);
   assert.ok(html.indexOf('map-route-panel') < html.indexOf('id="map-zip-panel"'));
 });
 
@@ -70,7 +71,7 @@ test('unified ZIP search renders five distinct statuses, selection rows and real
   const boundary = boundaries(); boundary.inScope = zip => ['00002', '00004', '00009', '00123', '00024'].includes(zip);
   replies.push(reply(200, { stations: ['MOCKA', 'MOCKB'] }), reply(200, buildRouteMap({ profiles: data, station: 'MOCKA', boundaries: boundary })));
   await page.start();
-  assert.equal(e['map-search'].placeholder, '搜索线路编号或邮编');
+  assert.equal(e['map-search'].placeholder, '搜索线路、DSP 或邮编');
   for (const [postalCode, status, badge] of [['00002', 'covered', '有线路覆盖'], ['00004', 'covered_no_boundary', '有线路覆盖'],
     ['00123', 'uncovered', '当前无线路覆盖'], ['00024', 'no_boundary', '暂无可用边界数据'], ['10001', 'out_of_range', '不在支持范围内']]) {
     const result = lookupZip({ profiles: data, boundaries: boundary, postalCode });
@@ -1627,11 +1628,39 @@ test('MVR-T6 DSP list groups sort ZIP totals, code ties and route names; search 
   panel.applySelection(selectRoute(data.routes[0]));
   const current = nodes().find(n => n.attributes['aria-pressed'] === 'true');
   assert.deepEqual(current.scrolled, { block: 'nearest' }); current.listeners.click(); assert.deepEqual(selected, [1]);
-  e['map-search'].value = 'A'; e['map-search'].listeners.input();
-  assert.equal(nodes().filter(n => n.className === 'map-route').length, 1);
-  e['map-search'].value = 'missing'; e['map-search'].listeners.input(); assert.equal(e['map-no-match'].hidden, false);
-  e['map-search'].value = ''; e['map-search'].listeners.input();
+  e['map-search'].value = 'A'; await e['map-search'].listeners.input();
+  assert.equal(nodes().filter(n => n.className === 'map-route').length, 2);
+  e['map-search'].value = 'missing'; await e['map-search'].listeners.input(); assert.equal(e['map-no-match'].hidden, false);
+  e['map-search'].value = ''; await e['map-search'].listeners.input();
   for (const mode of ['route', 'station', 'difficulty']) { panel.setColorMode(mode); assert.ok(nodes().every(n => n.className === 'map-route')); }
+});
+
+test('map route search titles respect station and DSP grouping', async () => {
+  const { createMapPanel } = await import('../../web/map-panel.js');
+  const { doc, elements: e } = await fixture();
+  const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
+  const data = payload();
+  data.stations = [{ code: 'SFO01' }, { code: 'SMF01' }];
+  data.routes = [
+    { ...data.routes[0], route_id: 1, station: 'SFO01', route_name: 'SFO01-003' },
+    { ...data.routes[0], route_id: 2, station: 'SMF01', route_name: 'R12' },
+  ];
+  const titles = () => e['map-routes'].children.filter(node => node.className === 'map-route').map(node => {
+    const title = node.children[1].children[0].textContent;
+    assert.ok(node.attributes['aria-label'].startsWith(title + ', DSP '));
+    return title;
+  });
+  panel.render(data);
+  e['map-search'].value = '01'; await e['map-search'].listeners.input();
+  assert.deepEqual(titles(), ['SFO01-003', 'R12']);
+  panel.setColorMode('dsp');
+  assert.deepEqual(titles(), ['SMF01 · R12', 'SFO01-003']);
+  panel.render(data, { focusStation: 'SFO01' });
+  assert.deepEqual(titles(), ['R12', 'SFO01-003']);
+  e['map-search'].value = ''; await e['map-search'].listeners.input();
+  assert.deepEqual(titles(), ['SFO01-003']);
+  panel.render(data);
+  assert.deepEqual(titles(), ['R12', 'SFO01-003']);
 });
 
 test('MVR-T6 transitions opt in on mode change, stop immediately on hover and respect reduced motion', async () => {
