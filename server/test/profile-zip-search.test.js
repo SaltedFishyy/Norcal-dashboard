@@ -215,24 +215,28 @@ test('DV station change retains a selected day absent from its options', async t
   assert.equal(f.e['profile-date'].children.some(option => option.value === '2026-11-06'), false);
 });
 let counter = 0;
-async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_data: true }] }, media) {
+const fixtureCleanup = new WeakSet();
+async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_data: true }] }, media, options = {}) {
   const previous = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, location: globalThis.location, history: globalThis.history, matchMedia: globalThis.matchMedia };
   if (media) globalThis.matchMedia = media;
   globalThis.location = { search, href: 'http://localhost/' + search };
   globalThis.history = { replaceState: (_, __, href) => { globalThis.location.href = href; globalThis.location.search = new URL(href).search; } };
-  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
+  if (!fixtureCleanup.has(t)) {
+    fixtureCleanup.add(t);
+    t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
+  }
   const ids = ['updated', 'total', 'profile-list-title', 'profile-list-columns', 'profile-routes', 'profile-volume-note', 'message', 'retry', 'profiles', 'profile-station', 'profile-district', 'profile-dsp', 'profile-zip-form', 'profile-zip', 'profile-zip-result', 'route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary'];
   ids.push('profile-date', 'profile-date-field', 'profile-date-notice', 'profile-date-text', 'profile-date-latest');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   e['profile-sort'] = new Element('select'); e['profile-sort'].value = 'name';
   const button = new Element('button'); e['profile-zip-form'].append(button);
   e.pane = new Element();
-  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => Object.assign(new Element(tag), { ownerDocument: globalThis.document }), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
+  globalThis.document = { getElementById: id => e[id], querySelector: selector => selector === '.profile-detail-pane' ? e.pane : selector === '.profile-list-columns' ? e['profile-list-columns'] : null, createElement: tag => Object.assign(new Element(tag), { ownerDocument: globalThis.document }), createElementNS: (_, tag) => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
   const saved = [], calls = [];
   globalThis.localStorage = { getItem: () => null, setItem: (key, value) => saved.push({ key, value: JSON.parse(value) }) };
   const districts = ['first', 'second', 'unassigned'].map((id, i) => ({ id, name_zh: id, stations: [{ code: ['MOCKA', 'MOCKB', 'MOCKC'][i], has_snapshot: true }] }));
   const state = { zip: { status: 'covered', station: 'MOCKB', route_id: 2, route_name: 'Mock B', route: { dsp_name: 'Mock DSP' }, dsp_name: 'Fallback' },
-    rows: [{ route_id: 2, route_name: 'Mock B', station: 'MOCKB' }], zips: [{ postal_code: '00123' }], detailStatus: 200 };
+    rows: [{ route_id: 2, route_name: 'Mock B', station: 'MOCKB' }], zips: [{ postal_code: '00123' }], detailStatus: 200, ...options.state };
   globalThis.fetch = async url => {
     calls.push(url);
     if (url.startsWith('/api/route-history')) return reply({ available: false });
@@ -243,7 +247,9 @@ async function fixture(t, search = '', days = { days: [{ day: '2026-11-08', has_
     if (state.zip instanceof Error) throw state.zip;
     return typeof state.zip === 'function' ? state.zip(url) : reply(state.zip, state.zipStatus || 200);
   };
-  await import(`../../web/app.js?pz1=${++counter}`); await tick();
+  const { startup } = await import(`../../web/app.js?pz1=${++counter}`);
+  if (options.beforeStartupCompletes) await options.beforeStartupCompletes({ e, state, calls });
+  await startup;
   const submit = async (value = '00123') => { e['profile-zip'].value = value; return e['profile-zip-form'].listeners.submit({ preventDefault() {} }); };
   const sort = value => { e['profile-sort'].value = value; e['profile-sort'].listeners.change(); };
   return { e, state, calls, saved, button, submit, sort, result: () => e['profile-zip-result'].textContent };
@@ -540,4 +546,59 @@ test('profile count reflects search and DSP filters together', async t => {
   assert.equal(f.e['profile-routes'].textContent, '\u6ca1\u6709\u5339\u914d\u7684\u7ebf\u8def');
   f.e['profile-dsp'].value = ''; f.e['profile-dsp'].listeners.change();
   filter(''); assert.equal(f.e.total.textContent, '3 \u6761');
+});
+
+test('UX3 profile URL selects route, reports missing route and removes one-shot parameters', async t => {
+  const f = await fixture(t, '?district=first&station=MOCKA&date=2026-11-08&route=2');
+  assert.equal(f.e['profile-routes'].children[0].attributes['aria-pressed'], 'true');
+  assert.equal(globalThis.location.search, '?district=first&station=MOCKA&date=2026-11-08');
+  const g = await fixture(t, '?route=999');
+  assert.equal(g.result(), '当前快照中找不到该线路');
+  assert.equal(globalThis.location.search, '');
+});
+
+test('UX3 ZIP URL takes priority and follows cross-station lookup once', async t => {
+  const f = await fixture(t, '?district=first&station=MOCKA&route=999&zip=00123');
+  assert.equal(f.e['profile-station'].value, 'MOCKB');
+  assert.match(f.result(), /ZIP 00123/);
+  assert.ok(descendants(f.e['detail-content']).some(node => node.className === 'zip-target'));
+  assert.equal(globalThis.location.search, '?district=first&station=MOCKA');
+  const count = f.calls.filter(url => url.startsWith('/api/route-map/zip')).length;
+  await f.e['profile-station'].listeners.change();
+  assert.equal(f.calls.filter(url => url.startsWith('/api/route-map/zip')).length, count);
+});
+
+
+test('UX3 profile URL clears ignored parameters on empty date, failed load and invalid values', async t => {
+  for (const [search, state] of [
+    ['?district=first&station=MOCKA&date=2026-11-08&zip=00123', { profile: () => reply({ empty: true, rows: [], total: 0 }) }],
+    ['?district=first&station=MOCKA&date=2026-11-08&zip=00123', { profile: () => reply({ error: 'internal_error' }, 500) }],
+    ['?district=first&station=MOCKA&date=2026-11-08&route=abc&zip=123', {}],
+  ]) {
+    const f = await fixture(t, search, undefined, undefined, { state });
+    assert.equal(f.calls.filter(url => url.startsWith('/api/route-map/zip')).length, 0);
+    assert.equal(globalThis.location.search, '?district=first&station=MOCKA&date=2026-11-08');
+  }
+});
+
+test('UX3 profile URL yields to a newer station change or ZIP search', async t => {
+  for (const action of ['station', 'zip']) {
+    let release, started;
+    const waiting = new Promise(resolve => { started = resolve; });
+    let first = true;
+    const f = await fixture(t, '?district=first&station=MOCKA&route=999&zip=00123', undefined, undefined, {
+      state: { profile: () => {
+        if (!first) return reply({ rows: [{ route_id: 2 }], total: 1 });
+        first = false; started(); return new Promise(resolve => { release = resolve; });
+      }, zip: { status: 'uncovered' } },
+      beforeStartupCompletes: async ({ e }) => {
+        await waiting;
+        if (action === 'station') { e['profile-station'].value = 'MOCKA'; await e['profile-station'].listeners.change(); }
+        else { e['profile-zip'].value = '00987'; await e['profile-zip-form'].listeners.submit({ preventDefault() {} }); }
+        release(reply({ rows: [{ route_id: 2 }], total: 1 }));
+      },
+    });
+    assert.equal(f.calls.filter(url => url.includes('postal_code=00123')).length, 0);
+    assert.equal(globalThis.location.search, '?district=first&station=MOCKA');
+  }
 });

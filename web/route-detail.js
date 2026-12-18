@@ -1,4 +1,4 @@
-import { apiUrl, formatViewDate, pacificToday } from './date-view.js';
+import { apiUrl, formatViewDate, pacificToday, pageLink } from './date-view.js';
 import { openPriceDetail } from './price-detail.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume, appendTechnical } from './format.js';
@@ -33,7 +33,12 @@ export function zipShare(value, total) {
 function renderHeading(row, data, options) {
   document.getElementById('detail-title').textContent = formatValue(row.route_name);
   const zipCount = data ? data.zip_count : Array.isArray(row.postal_codes) ? row.postal_codes.length : null;
-  document.getElementById('detail-summary').textContent = `${formatValue(row.dsp_name)}　Route ID ${formatValue(row.route_id)}　${formatNumber(zipCount, 0)} 个 ZIP${options.date ? `　${formatViewDate(options.date)} 的数据` : ''}`;
+  const summary = document.getElementById('detail-summary');
+  summary.replaceChildren();
+  summary.textContent = `${formatValue(row.dsp_name)}　Route ID ${formatValue(row.route_id)}　${formatNumber(zipCount, 0)} 个 ZIP${options.date ? `　${formatViewDate(options.date)} 的数据` : ''}`;
+  const link = element('a', '在地图中查看', 'detail-map-link');
+  link.setAttribute('href', pageLink('/map', { district: options.district, station: row.station, date: options.date, route: row.route_id }));
+  summary.append(link);
 }
 function metricCards(row, options) {
   const cards = element('dl', undefined, 'pc-metrics');
@@ -75,7 +80,7 @@ function updatedFooter(fetchedAt, data) {
   }
   return footer;
 }
-function renderDetail(content, data, highlightZip, heading) {
+function renderDetail(content, data, highlightZip, heading, row, options) {
   let target;
   const scroll = element('div', undefined, 'detail-table-scroll');
   scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', t.zipTable);
@@ -109,6 +114,16 @@ function renderDetail(content, data, highlightZip, heading) {
         const badge = element('span', level || '—', gradeClass(level));
         if (level) { badge.setAttribute('aria-label', `难度 ${level}`); badge.title = String(zip[field]); }
         td.append(badge);
+        if (/^\d{5}$/.test(zip.postal_code)) {
+          const link = element('a', undefined, 'zip-map-link');
+          link.setAttribute('href', pageLink('/map', { district: options.district, station: row.station, date: options.date, zip: zip.postal_code }));
+          link.setAttribute('aria-label', `在地图中查看 ZIP ${zip.postal_code}`);
+          const svg = document.createElementNS('http:' + '//www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+          const path = document.createElementNS('http:' + '//www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M9 18l-6 3V6l6-3m0 15 6 3m-6-3V3m6 18 6-3V3l-6 3m0 15V6M9 3l6 3');
+          svg.append(path); link.append(svg); td.append(link);
+        }
       } else if (kind === 'share') {
         td.className = 'numeric'; td.textContent = zipShare(zipVolume(zip), total);
       } else {
@@ -147,6 +162,7 @@ export function clearRouteDetail(message = t.empty) {
     view.buttons[0].parentNode?.setAttribute('hidden', '');
   }
   document.getElementById('detail-title').textContent = '线路详情';
+  document.getElementById('detail-summary').replaceChildren();
   document.getElementById('detail-summary').textContent = '';
   const content = document.getElementById('detail-content');
   content.hidden = false;
@@ -166,13 +182,13 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
   trendBody.replaceChildren(element('p', t.loading, 'detail-status'));
   const trendHeading = element('div', undefined, 'pc-trend-heading');
   const footer = updatedFooter(fetchedAt);
-  trendHeading.append(element('h3', t.recentTrend), footer);
-  trendSection.append(trendHeading, trendBody);
+  trendHeading.append(element('h3', t.recentTrend));
+  trendSection.append(trendHeading, trendBody, footer);
   const zipSection = element('section', undefined, 'pl-zips'), zipBody = element('div');
   const zipHeading = element('div', undefined, 'pc-zip-heading'); zipHeading.append(element('h3', t.zipTable)); zipSection.append(zipHeading, zipBody);
   const grid = element('div', undefined, 'pl-overview-grid'); grid.append(zipSection, trendSection);
   content.replaceChildren(cards, grid);
-  setupHistory(panel, content, row, current, options, trendBody, trends, trendHeading, footer);
+  setupHistory(panel, content, row, current, options, trendBody, trends, trendHeading);
   const showStatus = (...nodes) => zipBody.replaceChildren(...nodes);
   showStatus(element('p', t.loading, 'detail-status'));
   content.setAttribute('aria-busy', 'true');
@@ -183,7 +199,7 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
     if (response.status === 200 && Array.isArray(data?.zips)) {
       renderHeading(row, data, options);
       footer.replaceChildren(...Array.from(updatedFooter(fetchedAt, data).children));
-      const result = renderDetail(zipBody, data, options.highlightZip, zipHeading);
+      const result = renderDetail(zipBody, data, options.highlightZip, zipHeading, row, options);
       return result;
     }
     else if (response.status === 404 && data?.error === 'route_detail_not_found') {
@@ -195,9 +211,13 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
     } else {
       const code = codes.has(data?.error) ? data.error : 'internal_error';
       showStatus(element('p', t.detailError(code), 'detail-status'));
+      appendTechnical(zipBody, code);
     }
   } catch {
-    if (current === sequence && options.isCurrent?.() !== false) showStatus(element('p', t.detailNetworkError, 'detail-status'));
+    if (current === sequence && options.isCurrent?.() !== false) {
+      showStatus(element('p', t.detailNetworkError, 'detail-status'));
+      appendTechnical(zipBody, 'server_unreachable');
+    }
   } finally {
     if (current === sequence) content.setAttribute('aria-busy', 'false');
   }
@@ -216,6 +236,41 @@ export function summarizeMetric(points, key) {
 }
 const shortDay = day => day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : '—';
 const dayNumber = day => Date.parse(`${day}T00:00:00Z`) / 86400000;
+export function yDomain(values) {
+  const valid = values.filter(Number.isFinite);
+  if (valid.length < 2) return null;
+  let min = Math.min(...valid), max = Math.max(...valid);
+  if (min === 0 && max === 0) return { min: 0, max: 1, ticks: [0, 0.5, 1] };
+  const minimumSpan = 0.1 * Math.max(Math.abs(min), Math.abs(max));
+  if (max - min < minimumSpan) {
+    const center = (min + max) / 2;
+    min = center - minimumSpan / 2;
+    max = center + minimumSpan / 2;
+  }
+  const rawStep = (max - min) / 2;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step = [1, 2, 5, 10].find(value => value * magnitude >= rawStep) * magnitude;
+  let lower = Math.floor(min / step) * step;
+  if (valid.every(value => value >= 0)) lower = Math.max(0, lower);
+  let upper = lower + 2 * step;
+  if (upper < max - step * 1e-10) upper = Math.ceil(max / step) * step;
+  // Keep both grid intervals equal and on a 1/2/5 step.
+  while (upper - lower > 2 * step + step * 1e-10) {
+    const next = [2, 5, 10].find(value => value * magnitude > step + step * 1e-10) * magnitude;
+    return niceDomain(min, max, valid.every(value => value >= 0), next);
+  }
+  return { min: lower, max: upper, ticks: [lower, lower + (upper - lower) / 2, upper] };
+}
+function niceDomain(min, max, nonnegative, step) {
+  let lower = Math.floor(min / step) * step;
+  if (nonnegative) lower = Math.max(0, lower);
+  if (lower + 2 * step < max - step * 1e-10) {
+    const magnitude = 10 ** Math.floor(Math.log10(step));
+    const next = [2, 5, 10].find(value => value * magnitude > step + step * 1e-10) * magnitude;
+    return niceDomain(min, max, nonnegative, next);
+  }
+  return { min: lower, max: lower + 2 * step, ticks: [lower, lower + step, lower + 2 * step] };
+}
 // PC-G display rule: sparse overview charts omit the area fill.
 const OVERVIEW_FILL_MIN_DAYS = 15;
 function sparkline(points, key, days, end, changes, label, { width = 300, height = 88, overview = false } = {}) {
@@ -228,10 +283,11 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.setAttribute('role', 'img');
   if (overview) svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-label', `${label}，最近 ${days} 天；缺失日期断开`);
+  svg.setAttribute('aria-label', `${label}，最近 ${days} 天；缺失日期以虚线连接`);
   svg.setAttribute('class', 'rh-chart');
-  const start = dayNumber(end) - days + 1, known = points.filter(p => Number.isFinite(p[key]));
-  const values = known.map(p => p[key]), min = Math.min(...values), max = Math.max(...values);
+  const start = dayNumber(end) - days + 1, known = points.filter(p => dayNumber(p.day) >= start && dayNumber(p.day) < start + days && Number.isFinite(p[key]));
+  const values = known.map(p => p[key]), domain = yDomain(values);
+  const { min, max } = domain ?? { min: 0, max: 0 };
   const leftPad = width * 8 / 300, span = width * 284 / 300;
   const x = day => leftPad + (dayNumber(day) - start) / (days - 1) * span;
   const y = value => max === min ? height / 2 : height * 76 / 88 - (value - min) / (max - min) * height * 64 / 88;
@@ -241,6 +297,18 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
     svg.append(node);
     return node;
   };
+  const yLabels = [];
+  if (domain) {
+    const labels = overview ? [...domain.ticks].reverse() : [domain.max, domain.min];
+    const fractions = overview ? [12 / 88, 44 / 88, 76 / 88] : [12 / 88, 76 / 88];
+    labels.forEach((value, index) => {
+      const tick = element('span', formatNumber(value, chartMetrics[key].digits, chartMetrics[key].digits), 'pl-chart-y-label');
+      tick.setAttribute('aria-hidden', 'true');
+      tick.style.top = `${fractions[index] * 100}%`;
+      yLabels.push(tick);
+    });
+    container.setAttribute('data-y-labels', '');
+  }
   if (overview) for (const fraction of [12 / 88, 44 / 88, 76 / 88])
     shape('line', { x1: leftPad, x2: width - leftPad, y1: height * fraction, y2: height * fraction, stroke: '#1F2A3A', 'vector-effect': 'non-scaling-stroke' });
   for (const day of new Set(changes.map(change => change.day))) {
@@ -248,7 +316,7 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
       shape('line', { x1: x(day), x2: x(day), y1: height * 6 / 88, y2: height * 82 / 88, class: 'rh-change-marker' });
   }
   const byDay = new Map(points.map(p => [dayNumber(p.day), p[key]]));
-  let segment = [];
+  let segment = [], previous;
   const circles = new Map();
   const flush = () => {
     if (segment.length > 1) {
@@ -261,8 +329,10 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
   for (let day = start; day < start + days; day++) {
     const value = byDay.get(day), px = leftPad + (day - start) / (days - 1) * span;
     if (!Number.isFinite(value)) { flush(); continue; }
+    if (previous && day > previous.day + 1) shape('line', { x1: previous.x, y1: previous.y, x2: px, y2: y(value), stroke: 'currentColor', 'stroke-opacity': .4, 'stroke-dasharray': '4 4', 'stroke-width': 2, 'pointer-events': 'none', ...(overview ? { 'vector-effect': 'non-scaling-stroke' } : {}) });
     segment.push(`${px},${y(value)}`);
     circles.set(day, shape('circle', { cx: px, cy: y(value), r: 3, fill: 'currentColor' }));
+    previous = { day, x: px, y: y(value) };
   }
   flush();
   const guide = shape('line', { y1: height * 6 / 88, y2: height * 82 / 88, class: 'pl-chart-guide', visibility: 'hidden' });
@@ -294,9 +364,9 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
     const dailyChanges = changes.filter(change => change.day === date);
     if (dailyChanges.length) tooltip.append(element('div', dailyChanges.map(formatHistoryChange).join('；')));
     tooltip.hidden = false;
-    const { scaleX, scaleY, left, top } = geometry();
+    const { rect, scaleX, scaleY, left, top } = geometry();
     const bounds = container.getBoundingClientRect();
-    const pointX = left + px * scaleX, pointY = top + y(byDay.get(day)) * scaleY;
+    const pointX = rect.left - bounds.left + left + px * scaleX, pointY = rect.top - bounds.top + top + y(byDay.get(day)) * scaleY;
     tooltip.style.left = `${Math.max(0, Math.min(pointX + 10, bounds.width - tooltip.offsetWidth))}px`;
     tooltip.style.top = `${Math.max(0, Math.min(pointY + 10, bounds.height - tooltip.offsetHeight))}px`;
     visibleCharts.add(hide);
@@ -320,7 +390,7 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
       : Math.max(0, Math.min(validDays.length - 1, validDays.indexOf(selected) + (event.key === 'ArrowRight' ? 1 : -1)));
     show(validDays[index]);
   });
-  container.append(svg, tooltip);
+  container.append(svg, tooltip, ...yLabels);
   return container;
 }
 const chartMetrics = {
@@ -377,7 +447,7 @@ function renderHistory(target, data, days, end) {
     section.append(list); target.append(section);
   }
 }
-function setupHistory(panel, overview, row, opening, options, trendBody, trends, trendHeading, footer) {
+function setupHistory(panel, overview, row, opening, options, trendBody, trends, trendHeading) {
   let view = historyViews.get(panel);
   if (!view) {
     const tabs = element('div', undefined, 'rh-tabs'), history = element('div');
@@ -418,7 +488,8 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
   void thirtyDays.then(({ data, failed }) => {
     if (opening !== sequence || options.isCurrent?.() === false) return;
     if (failed || data.available === false) {
-      trendBody.replaceChildren(element('p', failed ? '无法加载线路历史 (server_unreachable)。' : '当前数据源不支持历史', 'detail-status'));
+      trendBody.replaceChildren(element('p', failed ? '无法加载线路历史，请稍后重试。' : '当前数据源不支持历史', 'detail-status'));
+      if (failed) appendTechnical(trendBody, 'server_unreachable');
       return;
     }
     const controls = element('div', undefined, 'pc-trend-controls');
@@ -428,7 +499,7 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       const button = element('button', label); button.type = 'button'; controls.append(button);
       button.addEventListener('click', () => selectMetric(index)); return button;
     });
-    trendHeading.replaceChildren(trendHeading.children[0], controls, footer);
+    trendHeading.replaceChildren(trendHeading.children[0], controls);
     function selectMetric(index) {
       hideChartTips();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
@@ -437,7 +508,7 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       const byDay = new Map(data.points.map(point => [dayNumber(point.day), point[key]]));
       const count = [...byDay].filter(([day, value]) => day >= start && day <= dayNumber(end) && Number.isFinite(value)).length;
       const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', `近 30 天仅 ${count} 天有数据`, 'pc-trend-sparse') : null;
-      trendHeading.replaceChildren(trendHeading.children[0], controls, ...(notice ? [notice] : []), footer);
+      trendHeading.replaceChildren(trendHeading.children[0], controls, ...(notice ? [notice] : []));
       const chart = sparkline(data.points, key, 30, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
       const ticks = element('div', undefined, 'pc-trend-ticks');
       for (let i = 0; i < 5; i++) ticks.append(element('span', shortDay(new Date((dayNumber(end) - 29 + Math.round(i * 29 / 4)) * 86400000).toISOString().slice(0, 10))));
@@ -462,7 +533,10 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       else renderHistory(body, data, selected, end);
       loaded = true;
     } catch {
-      if (valid(token)) body.replaceChildren(element('p', '无法加载线路历史 (server_unreachable)。', 'detail-status'));
+      if (valid(token)) {
+        body.replaceChildren(element('p', '无法加载线路历史，请稍后重试。', 'detail-status'));
+        appendTechnical(body, 'server_unreachable');
+      }
     } finally { if (valid(token)) body.setAttribute('aria-busy', 'false'); }
   }
   function select(index) {

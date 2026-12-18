@@ -1,4 +1,11 @@
 // Shared URL and presentation helpers for Pacific snapshot days.
+export function pageLink(path, { district, station, date, route, zip } = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ district, station, route, zip, date })) {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+  }
+  return path + (params.size ? `?${params}` : '');
+}
 export function readViewDate(search) {
   const values = new URLSearchParams(search).getAll('date');
   const day = values[0];

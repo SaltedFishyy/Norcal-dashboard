@@ -38,7 +38,7 @@ export const profileText = {
   empty: '该站点还没有数据，请联系管理员更新。',
   emptyTechnical: 'npm run dms:scrape',
   noMatchingRoutes: '没有匹配的线路',
-  loadError: code => `无法加载线路画像 (${code})。`,
+  loadError: () => '无法加载线路画像，请稍后重试。',
   volume: '总单量', pph: 'PPH', firstMile: '首公里距离 (mi)',
   manualDifficulty: '人工难度',
   profileUpdated: '线路数据更新时间', detailUpdated: 'ZIP 详情更新时间',
@@ -48,8 +48,8 @@ export const profileText = {
   noDetail: '该线路暂无详细数据',
   scrapeHint: 'ZIP 详情还未获取，请联系管理员更新。',
   scrapeHintTechnical: station => `npm run dms:scrape-route-details -- --station ${station || 'SFO01'}`,
-  detailError: code => `无法加载线路详情 (${code})。`,
-  detailNetworkError: '无法连接本地服务器 (server_unreachable)。',
+  detailError: () => '无法加载线路详情，请稍后重试。',
+  detailNetworkError: '无法连接本地服务器，请稍后重试。',
 };
 
 export function formatValue(value) {
@@ -114,7 +114,7 @@ export function pageState({ loading = false, status, data, failed = false } = {}
   }
   if (status === 200 && Array.isArray(data?.rows)) return { state: 'success', message: '' };
   const code = errorCodes.has(data?.error) ? data.error : 'internal_error';
-  return { state: 'error', message: profileText.loadError(code) };
+  return { state: 'error', message: profileText.loadError(code), technical: code };
 }
 
 export function dspOptions(routes, focusStation = null) {
@@ -126,6 +126,21 @@ export function dspOptions(routes, focusStation = null) {
 export const routeVolume = row => 'total_volume' in row ? row.total_volume : row.pickup_volume;
 export const zipVolume = row => 'zip_volume' in row ? row.zip_volume : row.pickup_volume_daily;
 export const volumeSourceTitles = { mixed: '部分邮编日报中没有，用 DMS 领件量补足', dms: '日报不可用，显示 DMS 领件量' };
+
+export function renderVolumeNote(container, rows, sourceOf) {
+  if (!container) return false;
+  container.replaceChildren();
+  const doc = container.ownerDocument || document;
+  for (const source of ['dms', 'mixed']) {
+    if (!rows.some(row => sourceOf(row) === source && Number.isFinite(routeVolume(row)))) continue;
+    const item = doc.createElement('span'), marker = doc.createElement('span'), label = doc.createElement('span');
+    item.className = 'profile-volume-note-item'; marker.className = `volume-source volume-source--${source}`;
+    marker.setAttribute('aria-hidden', 'true'); label.textContent = volumeSourceTitles[source];
+    item.append(marker, label); container.append(item);
+  }
+  container.hidden = !container.children.length;
+  return !container.hidden;
+}
 
 export function decorateVolume(node, value, source, reportDate, zip = false) {
   if (value === null || value === undefined || !Number.isFinite(value)) return;

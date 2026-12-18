@@ -225,12 +225,12 @@ test('T7 page states cover loading, success, no data and sanitized errors', () =
   }
   for (const [status, error] of [[400, 'invalid_station'], [500, 'snapshot_invalid'], [500, 'internal_error']]) {
     const result = pageState({ status, data: { error } });
-    assert.equal(result.state, 'error'); assert.ok(result.message.includes(error));
+    assert.equal(result.state, 'error'); assert.ok(!result.message.includes(error)); assert.equal(result.technical, error);
   }
   assert.equal(pageState({ failed: true }).message, '无法连接本地服务器。');
   assert.equal(pageState({ loading: true }).message, '加载中…');
   assert.equal(pageState({ status: 200, data: { rows: [] } }).message, '该站点还没有数据，请联系管理员更新。');
-  assert.equal(pageState({ status: 500, data: { error: 'snapshot_invalid' } }).message, '无法加载线路画像 (snapshot_invalid)。');
+  assert.equal(pageState({ status: 500, data: { error: 'snapshot_invalid' } }).message, '无法加载线路画像，请稍后重试。');
   assert.equal(pageState({ status: 200, data: {} }).state, 'error');
   assert.doesNotMatch(pageState({ status: 500, data: { error: 'C:/private/path stack' } }).message, /private|stack|C:/);
 });

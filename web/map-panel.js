@@ -1,5 +1,6 @@
+import { pageLink } from './date-view.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { compareRouteName, formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume } from './format.js';
+import { compareRouteName, formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume, renderVolumeNote } from './format.js';
 import { openPriceDetail } from './price-detail.js';
 import { modeColor, dspColorKey, filteredRoutes, classifyQuery, clearSelection } from './map-state.js';
 import { routeDifficultyText, mapText as t } from './map-text.js';
@@ -13,7 +14,7 @@ export function mapUpdatedSummary(stations, fallback) {
     : `${formatUpdated(times[0])} – ${formatUpdated(times.at(-1))}`;
 }
 
-export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
+export function createMapPanel({ document: doc, onRoute, onClear, onSearch, linkContext = () => ({}) }) {
   const element = id => doc.getElementById(`map-${id}`);
   const text = (tag, value, className) => {
     const node = doc.createElement(tag); node.textContent = value;
@@ -32,6 +33,11 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
     const level = difficultyLevel(value);
     if (level) node.children[1].className = `difficulty system-difficulty pc-grade-${level.toLowerCase()}`;
     return node;
+  };
+  const profileLink = params => {
+    const link = text('a', '查看档案', 'map-profile-link');
+    link.setAttribute('href', pageLink('/', { ...linkContext(), ...params }));
+    return link;
   };
   let data, routeColors, groupColors, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null;
   const search = element('search');
@@ -102,6 +108,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
       button.append(swatch, info, metrics, badge);
       button.addEventListener('click', () => onRoute(route.route_id)); element('route-items').append(button);
     }
+    renderVolumeNote(element('volume-note'), ordered, row => row.total_volume_source);
   }
   search.addEventListener('input', () => { renderRoutes(); return onSearch(search.value || '', false); });
   search.addEventListener('keydown', event => {
@@ -132,6 +139,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
         button.addEventListener('click', () => openPriceDetail(route, button, { highlightZip: next.zip?.postal_code }));
         element('summary').append(button);
       }
+      element('summary').append(profileLink({ station: route.station, route: route.route_id }));
       if (route.mapped_count === 0) element('summary').append(text('p', t.noMapped));
       if (colorMode === 'difficulty') {
         element('summary').append(text('p', route.zip_detail?.status === 'available'
@@ -157,6 +165,7 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch }) {
         for (const owner of zip.owners) owners.append(text('li', owner.station + ' · ' + owner.route_name + ' · ' + formatPrice(owner.current_first_0_1lb_price)));
         element('selection').append(owners);
       }
+      if (zip.status !== 'multi_station' && next.route) element('selection').append(profileLink({ station: next.route.station, zip: zip.postal_code }));
       if (t.zipNotes[zip.status]) element('selection').append(text('p', t.zipNotes[zip.status], 'snapshot'));
 
     }

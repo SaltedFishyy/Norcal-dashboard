@@ -178,7 +178,7 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
     'missing', 'missing-empty', 'regenerate', 'source', 'updated', 'search', 'route-count', 'routes', 'no-match', 'clear', 'summary', 'zip-panel', 'coverage-count', 'missing-details', 'missing-title', 'basemap-message', 'zip-heading', 'summary-heading', 'search-hint', 'search-message', 'summary-panel', 'conflicts-details', 'conflicts-title', 'conflicts'].map(id => `map-${id}`)];
   ids.push(...['date', 'date-field', 'date-notice', 'date-text', 'date-missing', 'date-latest'].map(id => `map-${id}`));
   ids.push(...['detail-card', 'coverage-toggle', 'coverage-label', 'coverage-dot', 'coverage-panel', 'coverage-control'].map(id => `map-${id}`));
-  ids.push('map-warehouses', 'map-warehouse-message', 'map-warehouse-notice', 'map-legend');
+  ids.push('map-warehouses', 'map-warehouse-message', 'map-warehouse-notice', 'map-legend', 'map-volume-note');
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['map-route-items'] = elements['map-routes'];
   elements['map-coverage-panel'].hidden = true;
@@ -192,6 +192,10 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
   }, setView() {}, on(name, fn) { this.listeners[name] = fn; }, removeLayer(layer) { this.removed.push(layer); },
   fitBounds(bounds, options) { this.fits.push({ bounds, options }); } };
   map.zoom = 11;
+  map.center = { lat: 1, lng: 2 };
+  map.setViews = [];
+  map.setView = (center, zoom) => { map.setViews.push({ center, zoom }); };
+  map.getCenter = () => map.center;
   map.getZoom = () => map.zoom;
   map.getContainer = () => elements['route-map'];
   map.projections = 0;
@@ -291,6 +295,92 @@ const calendarReply = () => ({ status: 200, json: async () => ({ available: true
   { day: '2026-11-08', has_data: true, stations_with_data: ['MOCKA'] },
   { day: '2026-11-07', has_data: false, stations_with_data: [] },
 ] }) });
+
+test('map startup selects URL route in station scope and removes one-shot parameters', async () => {
+  const urls = [];
+  const storage = { getItem: key => key === 'nc-ops-console.map-scope' ? 'district' : null };
+  const f = await fixture('?district=mock&station=MOCKA&route=1&date=2026-11-08', 206, storage,
+    { daysReply: calendarReply, history: { replaceState: (_, __, url) => urls.push(url) } });
+  f.replies.push(f.reply(200, { stations: ['MOCKA', 'MOCKB'] }), f.reply(200, payload()));
+  await f.page.start();
+  assert.equal(f.elements['map-station'].value, 'MOCKA');
+  assert.equal(urls.at(-1), '/map?district=mock&station=MOCKA&date=2026-11-08');
+  assert.ok(f.elements['map-routes'].children.some(node => node.attributes?.['aria-pressed'] === 'true'));
+});
+
+test('map startup gives URL ZIP priority over route', async () => {
+  const f = await fixture('?station=MOCKA&route=1&zip=00002');
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, payload()),
+    f.reply(200, lookupZip({ profiles: profiles(), boundaries: boundaries(), postalCode: '00002' })));
+  await f.page.start();
+  assert.equal(f.elements['map-search'].value, '00002');
+  assert.ok(f.requests.some(({ url }) => url.includes('/api/route-map/zip?postal_code=00002')));
+  assert.equal(f.elements['map-zip-panel'].hidden, false);
+  assert.ok(f.elements['map-routes'].children.some(node => node.attributes?.['aria-pressed'] === 'true'));
+});
+
+test('map startup reports a missing URL route without clearing the map or list', async () => {
+  const f = await fixture('?station=MOCKA&route=99999');
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, payload()));
+  await f.page.start();
+  assert.equal(f.elements['map-search-message'].textContent, '该日数据中找不到该线路');
+  assert.equal(f.elements['map-search-message'].getAttribute('role'), 'alert');
+  assert.ok(f.elements['map-routes'].children.length > 0);
+  assert.ok(f.groups.some(group => group.layers.length > 0));
+});
+
+test('map startup ignores invalid URL route and ZIP and cleans the address', async () => {
+  const urls = [];
+  const f = await fixture('?district=mock&station=MOCKA&route=abc&zip=123&date=2026-11-08', 206, null,
+    { daysReply: calendarReply, history: { replaceState: (_, __, url) => urls.push(url) } });
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, payload()));
+  await f.page.start();
+  assert.ok(!f.elements['map-search'].value);
+  assert.ok(!f.requests.some(({ url }) => url.includes('/api/route-map/zip')));
+  assert.ok(!f.elements['map-routes'].children.some(node => node.attributes?.['aria-pressed'] === 'true'));
+  assert.deepEqual(urls, ['/map?district=mock&station=MOCKA&date=2026-11-08']);
+});
+
+test('map startup skips URL location on an empty date and cleans the address', async () => {
+  const urls = [];
+  const f = await fixture('?district=mock&station=MOCKA&route=1&zip=00002&date=2026-11-07', 206, null,
+    { daysReply: calendarReply, history: { replaceState: (_, __, url) => urls.push(url) } });
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, payload()));
+  await f.page.start();
+  assert.ok(!f.elements['map-search'].value);
+  assert.ok(!f.requests.some(({ url }) => url.includes('/api/route-map/zip')));
+  assert.deepEqual(urls, ['/map?district=mock&station=MOCKA&date=2026-11-07']);
+});
+
+test('map startup skips URL location after a user search and preserves the latest date URL', async () => {
+  const urls = [];
+  const f = await fixture('?district=mock&station=MOCKA&route=1&zip=00002&date=2026-11-08', 206, null,
+    { daysReply: calendarReply, history: { replaceState: (_, __, url) => urls.push(url) } });
+  let release;
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), () => new Promise(resolve => { release = resolve; }));
+  const starting = f.page.start();
+  while (!release) await new Promise(resolve => setImmediate(resolve));
+  await f.page.searchQuery('no match', false);
+  f.replies.push(f.reply(200, payload()));
+  await f.elements['map-date-latest'].listeners.click();
+  release(f.reply(200, payload()));
+  await starting;
+  assert.ok(!f.elements['map-search'].value);
+  assert.ok(!f.requests.some(({ url }) => url.includes('/api/route-map/zip')));
+  assert.equal(urls.at(-1), '/map?district=mock&station=MOCKA');
+  assert.equal(urls.filter(url => !url.includes('route=') && !url.includes('zip=')).length, 1);
+});
+
+test('map startup skips URL location after a station load failure and cleans the address', async () => {
+  const urls = [];
+  const f = await fixture('?district=mock&station=MOCKA&route=1&zip=00002', 206, null,
+    { history: { replaceState: (_, __, url) => urls.push(url) } });
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(500, { error: 'internal_error' }));
+  await f.page.start();
+  assert.ok(!f.elements['map-search'].value);
+  assert.ok(!f.requests.some(({ url }) => url.includes('/api/route-map/zip')));
+  assert.deepEqual(urls, ['/map?district=mock&station=MOCKA']);
+});
 
 test('DV-T4 map and ZIP use the selected date, preserve URL context and return to latest', async () => {
   const urls = [];
@@ -411,7 +501,7 @@ test('MS-T2b Map restores manual preference without saving startup or automatic 
 });
 
 test('map DOM uses API coverage and missing rows, safe tooltip elements and persistent click selection', async () => {
-  const { elements: e, page, map, groups, requests, replies, reply } = await fixture('?station=MOCKA', 206, { getItem: key => key === 'nc-ops-console.map-scope' ? 'district' : null });
+  const { elements: e, page, map, groups, requests, replies, reply } = await fixture('', 206, { getItem: key => key === 'nc-ops-console.map-scope' ? 'district' : null });
   const data = payload(), malicious = '<img src=x onerror=alert(1)>';
   data.features.features.forEach(feature => feature.properties.route_name = malicious);
   data.missing[0].route_name = malicious;
@@ -577,7 +667,7 @@ test('RM2 search, list selection, summary, clearing, Fit Station and basemap set
   const values = Object.fromEntries(summary[2].children.map(row => row.children.slice(0, 2).map(node => node.textContent)));
   assert.equal(values['ZIP 数'], '2'); assert.equal(summary[2].children[0].children[2].textContent, '已上图 2');
   assert.equal(values['总单量'], '12,345'); assert.equal(values.PPH, '12.35');
-  assert.match(summary[3].textContent, /^数据更新时间 /);
+  assert.match(summary.at(-1).textContent, /^数据更新时间 /);
   assert.equal(e['map-zip-panel'].hidden, true);
   controls[0].children[0].listeners.click(); assert.equal(map.fits.length, 3);
   assert.equal(e['map-routes'].children[0].attributes['aria-pressed'], 'true');
@@ -586,7 +676,7 @@ test('RM2 search, list selection, summary, clearing, Fit Station and basemap set
   search.listeners.keydown({ key: 'Enter', preventDefault() {} }); assert.equal(map.fits.length, 3);
   e['map-routes'].children[1].listeners.click();
   assert.equal(map.fits.length, 3); // Route B has no mapped polygons.
-  assert.match(e['map-summary'].children[3].textContent, /暂无已上图边界/);
+  assert.match(e['map-summary'].children[4].textContent, /暂无已上图边界/);
   assert.equal(e['map-summary'].children[2].children[1].children[1].textContent, '—');
   e['map-clear'].listeners.click(); assert.equal(e['map-clear'].disabled, true);
   groups[0].layers[0].listeners.click({}); assert.equal(e['map-zip-panel'].hidden, false);
@@ -854,7 +944,8 @@ test('RM6 compact ZIP fields, badges, safe four-row tooltips and shared clear bu
   const nodes = e['map-selection'].children;
   assert.equal(nodes[0].children[0].textContent, '00002');
   assert.deepEqual(nodes[1].children.map(row => row.children.map(n => n.textContent)), [['熟手 PPH', '0.00'], ['总单量', '1,234'], ['DSP', '<Mock DSP>'], ['ZIP 难度', 'A级 难'], ['首票价格', '—']]);
-  assert.equal(nodes.length, 2);
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[2].className, 'map-profile-link');
   assert.equal(nodes[1].children[3].children[1].className, 'difficulty system-difficulty pc-grade-a');
   assert.equal(nodes[1].children[3].children[1].style.backgroundColor, undefined);
   assert.doesNotMatch(allText(e['map-selection']), /地图已定位|DMS 无数据|该 ZIP 不在线路详情/);
@@ -1952,6 +2043,30 @@ test('ML-T1 count follows rendered routes through search, DSP and clear', async 
   panel.clear(); check();
 });
 
+test('map volume note follows visible finite volumes and clears', async () => {
+  const { createMapPanel } = await import('../../web/map-panel.js');
+  const { doc, elements: e } = await fixture();
+  const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
+  const data = payload();
+  data.routes = [
+    { ...data.routes[0], route_id: 1, route_name: 'Alpha', total_volume: 10, total_volume_source: 'dms' },
+    { ...data.routes[0], route_id: 2, route_name: 'Beta', total_volume: 20, total_volume_source: 'mixed' },
+    { ...data.routes[0], route_id: 3, route_name: 'Gamma', total_volume: null, total_volume_source: 'mixed' },
+  ];
+  panel.render(data);
+  const note = e['map-volume-note'];
+  assert.equal(note.hidden, false); assert.equal(note.children.length, 2);
+  assert.equal(note.children[0].children[0].className, 'volume-source volume-source--dms');
+  assert.equal(note.children[1].children[0].className, 'volume-source volume-source--mixed');
+  assert.equal(note.children[0].children[0].getAttribute('aria-hidden'), 'true');
+  e['map-search'].value = 'Alpha'; e['map-search'].listeners.input();
+  assert.equal(note.children.length, 1);
+  e['map-search'].value = 'Gamma'; e['map-search'].listeners.input();
+  assert.equal(note.hidden, true);
+  e['map-search'].value = ''; e['map-search'].listeners.input();
+  panel.clear(); assert.equal(note.hidden, true); assert.equal(note.children.length, 0);
+});
+
 test('ML-T2 rows show metrics, missing values and contrasting difficulty badges in every mode', async () => {
   const { createMapPanel } = await import('../../web/map-panel.js');
   const { modeColor } = await import('../../web/map-state.js');
@@ -2673,4 +2788,54 @@ test('MZL-T7 pointer snaps and persists while keyboard remains precise', async (
     input.listeners.keydown({ key: 'ArrowRight' }); input.value = String(value); input.listeners.input(); input.listeners.change();
     assert.equal(input.value, String(value)); assert.equal(writes.at(-1)[1], String(value));
   }
+});
+
+test('UX3 map cards link to profile with current context and unambiguous ZIP ownership', async () => {
+  const { createMapPanel } = await import('../../web/map-panel.js');
+  const { doc, elements: e } = await fixture();
+  const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {}, linkContext: () => ({ district: 'mock', date: '2026-11-08' }) });
+  const data = payload(), route = data.routes[0];
+  panel.render(data);
+  panel.applySelection({ route, zip: null });
+  const link = e['map-summary'].children.find(node => node.className === 'map-profile-link');
+  const url = new URL(link.attributes.href, 'http://localhost');
+  assert.equal(url.searchParams.get('district'), 'mock');
+  assert.equal(url.searchParams.get('station'), route.station);
+  assert.equal(url.searchParams.get('route'), String(route.route_id));
+  assert.equal(url.searchParams.get('date'), '2026-11-08');
+  panel.applySelection({ route, zip: { postal_code: '00123', status: 'covered' } });
+  const zipLink = e['map-selection'].children.find(node => node.className === 'map-profile-link');
+  assert.equal(new URL(zipLink.attributes.href, 'http://localhost').searchParams.get('zip'), '00123');
+  for (const selection of [{ route: null, zip: { postal_code: '00123', status: 'uncovered' } }, { route: null, zip: { postal_code: '00123', status: 'multi_station', owners: [] } }]) {
+    panel.applySelection(selection);
+    assert.ok(!e['map-selection'].children.some(node => node.className === 'map-profile-link'));
+  }
+});
+
+
+test('UX3 map selection fits around the card and restores only on button clear', async () => {
+  const { elements: e, page, map, replies, reply, doc } = await fixture();
+  doc.defaultView = { getComputedStyle: () => ({ position: 'absolute', display: 'block', visibility: 'visible' }) };
+  e['map-detail-card'].getBoundingClientRect = () => ({ width: 340 });
+  replies.push(reply(200, { stations: ['MOCKA', 'MOCKB'] }), reply(200, payload()));
+  await page.start();
+  const initial = map.center;
+  await page.searchQuery(payload().routes[0].route_name, true);
+  assert.deepEqual(map.fits.at(-1).options, { paddingTopLeft: [16, 16], paddingBottomRight: [372, 16] });
+  map.center = { lat: 8, lng: 9 }; map.zoom = 13;
+  replies.push(reply(200, lookupZip({ profiles: profiles(), boundaries: boundaries(), postalCode: '00002' })));
+  await page.searchQuery('00002', true);
+  assert.deepEqual(map.fits.at(-1).options, { paddingTopLeft: [16, 16], paddingBottomRight: [372, 16], maxZoom: 13 });
+  e['map-clear'].listeners.click();
+  assert.deepEqual(map.setViews.at(-1), { center: initial, zoom: 11 });
+  await page.searchQuery(payload().routes[0].route_name, true);
+  const count = map.setViews.length; map.listeners.click({});
+  assert.equal(map.setViews.length, count);
+  await page.searchQuery(payload().routes[0].route_name, true);
+  e['map-station'].value = 'MOCKB'; await e['map-station'].listeners.change();
+  e['map-clear'].listeners.click(); assert.equal(map.setViews.length, count);
+  doc.defaultView.getComputedStyle = () => ({ position: 'static', display: 'block', visibility: 'visible' });
+  e['map-station'].value = 'MOCKA'; await e['map-station'].listeners.change();
+  await page.searchQuery(payload().routes[0].route_name, true);
+  assert.deepEqual(map.fits.at(-1).options.paddingBottomRight, [16, 16]);
 });

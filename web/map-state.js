@@ -42,6 +42,7 @@ export const POLYGON_STYLE = Object.freeze({
   hover: Object.freeze({ fillOpacityIncrease: 0.2, color: '#ffffff', opacity: 1, weight: 2 }),
   selectedRoute: Object.freeze({ fillOpacity: 0.85, color: '#0A101E', opacity: 0.9, weight: 1.2 }),
   selectedZip: Object.freeze({ fillOpacity: 0.9, color: '#334155', opacity: 1, weight: 3 }),
+  siblings: Object.freeze({ fillOpacity: 0.28, color: '#0A101E', opacity: 0.4, weight: 0.6 }),
   dimmed: Object.freeze({ fillOpacity: 0.15, color: '#0A101E', opacity: 0.25, weight: 0.6 }),
   outside: Object.freeze({ fillOpacity: 0.05, color: '#0A101E', opacity: 0.12, weight: 0.5 }),
 });
@@ -72,11 +73,11 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
   const level = selected ? properties.zip_detail_status === 'available' ? difficultyLevel(properties.zip_difficulty) : null
     : difficultyLevel(properties.route_difficulty);
   const outside = focusStation !== null && properties.station !== focusStation && !selected;
-  const style = outside ? POLYGON_STYLE.outside : faded ? POLYGON_STYLE.dimmed : zip ? POLYGON_STYLE.selectedZip
+  const style = outside ? POLYGON_STYLE.outside : faded ? (active && selection.station != null && properties.station === selection.station ? POLYGON_STYLE.siblings : POLYGON_STYLE.dimmed) : zip ? POLYGON_STYLE.selectedZip
     : selected ? POLYGON_STYLE.selectedRoute
       : (focusStation !== null || dsp !== null || !scaleMode) ? POLYGON_STYLE.focused : POLYGON_STYLE.normal;
   const vivid = vividRouteColor(modeColor(properties, colorMode, routeColors, groupColors, selection));
-  const transform = style === POLYGON_STYLE.normal ? null : (style === POLYGON_STYLE.dimmed || style === POLYGON_STYLE.outside) ? ROUTE_FILL.dimmed : ROUTE_FILL.target;
+  const transform = style === POLYGON_STYLE.normal ? null : (style === POLYGON_STYLE.dimmed || style === POLYGON_STYLE.siblings || style === POLYGON_STYLE.outside) ? ROUTE_FILL.dimmed : ROUTE_FILL.target;
   return { fillColor: scaleMode ? (colorMode === 'difficulty' ? difficultyColor(level) : modeColor(properties, colorMode, routeColors, groupColors, selection)) : transform ? transformRouteColor(vivid, transform) : vivid,
     fillOpacity: style === POLYGON_STYLE.normal && scaleMode ? (colorMode === 'price' ? style.priceFillOpacity : style.difficultyFillOpacity) : style.fillOpacity,
     color: style.color, weight: style.weight, opacity: style.opacity };

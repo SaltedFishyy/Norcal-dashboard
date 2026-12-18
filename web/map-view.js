@@ -19,6 +19,8 @@ export const ROUTE_LABEL = Object.freeze({ sameRouteDistance: 160, widthPadding:
     Object.freeze({ name: 'near', maxZoom: Infinity, characterWidth: 9.5, height: 22, padding: 2, selectedCharacterWidth: 11, selectedHeight: 26 }),
   ]) });
 
+export const ZIP_FIT_MAX_ZOOM = 13;
+
 export const ZIP_LABEL = Object.freeze({ minZoom: 10, characterWidth: 7.5, height: 18, padding: 3 });
 
 const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -136,20 +138,28 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   const hoveredLayers = new Set();
   const blockedTooltips = new Set();
   let transitionTimer;
-  const fit = bounds => { if (bounds.isValid()) map.fitBounds(bounds, { padding: [16, 16] }); };
+  const fit = (bounds, options = { padding: [16, 16] }) => { if (bounds.isValid()) map.fitBounds(bounds, options); };
+  const selectionFitOptions = () => {
+    const card = doc.getElementById('map-detail-card');
+    const style = card && doc.defaultView?.getComputedStyle?.(card);
+    const width = !card?.hidden && style?.position === 'absolute' && style.display !== 'none' && style.visibility !== 'hidden'
+      ? card.getBoundingClientRect().width : 0;
+    return { paddingTopLeft: [16, 16], paddingBottomRight: [width > 0 ? width + 32 : 16, 16] };
+  };
   const fitStation = () => {
     const targets = focusStation ? layers.filter(layer => layer.feature.properties.station === focusStation) : layers;
     if (targets.length) fit(L.featureGroup(targets).getBounds());
   };
   const fitRoute = routeId => {
     const routeLayers = layers.filter(layer => layer.feature.properties.route_id === routeId);
-    if (routeLayers.length) fit(L.featureGroup(routeLayers).getBounds());
+    if (routeLayers.length) fit(L.featureGroup(routeLayers).getBounds(), selectionFitOptions());
   };
   const fitZip = target => {
+    const options = { ...selectionFitOptions(), maxZoom: ZIP_FIT_MAX_ZOOM };
     if (typeof target === 'string') {
       const layer = layers.find(layer => layer.feature.properties.postal_code === target);
-      if (layer) fit(layer.getBounds());
-    } else if (target) fit(L.geoJSON({ type: 'Feature', properties: {}, geometry: target }).getBounds());
+      if (layer) fit(layer.getBounds(), options);
+    } else if (target) fit(L.geoJSON({ type: 'Feature', properties: {}, geometry: target }).getBounds(), options);
   };
   let fitButton;
   const control = L.control({ position: 'topleft' });

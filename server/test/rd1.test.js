@@ -1020,7 +1020,7 @@ class Element {
 function documentDouble(t) {
   const previousDocument = globalThis.document, previousFetch = globalThis.fetch;
   const elements = Object.fromEntries(['route-detail', 'detail-content', 'detail-close', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary', 'updated', 'total', 'profile-routes', 'message', 'retry', 'profiles', 'profile-station', 'profile-district'].map((id) => [id, new Element()]));
-  globalThis.document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
+  globalThis.document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createDocumentFragment: () => Object.assign(new Element(), { fragment: true }) };
   t.after(() => {
     if (previousDocument === undefined) delete globalThis.document; else globalThis.document = previousDocument;
     globalThis.fetch = previousFetch;
@@ -1031,6 +1031,19 @@ const descendants = (node) => [node, ...node.children.flatMap(descendants)];
 const zipBody = elements => elements['detail-content'].children[1].children[0].children[1];
 // PC-H replaces the two nested metric lists with one six-item list.
 const metricValues = elements => Object.fromEntries(elements['detail-content'].children[0].children.map(item => [item.children[0].textContent, item.children[1]]));
+test('route and ZIP map links preserve context and clear with detail', async t => {
+  const e = documentDouble(t);
+  globalThis.fetch = async url => ({ status: 200, json: async () => url.includes('route-history') ? { available: false } : { zips: [{ postal_code: '00001' }] } });
+  await openRouteDetail({ route_id: 12, station: 'MOCKA' }, undefined, undefined, { district: 'north', date: '2026-11-08' });
+  const link = descendants(e['detail-summary']).find(node => node.className === 'detail-map-link');
+  assert.equal(link.attributes.href, '/map?district=north&station=MOCKA&route=12&date=2026-11-08');
+  const zip = descendants(e['detail-content']).find(node => node.className === 'zip-map-link');
+  assert.equal(zip.attributes.href, '/map?district=north&station=MOCKA&zip=00001&date=2026-11-08');
+  assert.equal(zip.attributes['aria-label'], '在地图中查看 ZIP 00001');
+  clearRouteDetail();
+  assert.equal(e['detail-summary'].children.length, 0);
+  assert.equal(descendants(e['detail-content']).some(node => node.className === 'zip-map-link'), false);
+});
 test('PC ZIP share handles normal, missing, zero total and rounding', () => {
   assert.equal(zipShare(25, 100), '25%');
   assert.equal(zipShare(null, 100), '—');
@@ -1074,7 +1087,7 @@ test('PL heading, five metrics and footer retain profile values and detail ZIP c
     assert.equal(info['首公里距离'].textContent, '3.90 mi'); assert.equal(info['首票价格'].textContent, '—'); assert.equal(info['难度级'].textContent, 'A');
     assert.deepEqual(e['detail-content'].children[0].children.slice(0, 2).map(item => item.children[2].className), ['rh-trend', 'rh-trend']);
     assert.equal(info['人工难度'].children[0].textContent, '—');
-    const footer = e['detail-content'].children[1].children[1].children[0].children.at(-1);
+    const footer = e['detail-content'].children[1].children[1].children[2];
     assert.equal(footer.children[0].title, time); assert.equal(footer.children[1].title, detailTime);
     assert.equal(footer.children[0].textContent, '线路数据更新时间：' + formatUpdated(time));
     assert.equal(footer.children[1].textContent, 'ZIP 详情更新时间：' + formatUpdated(detailTime));
@@ -1180,7 +1193,9 @@ test('RD1 panel handles missing detail, sanitized errors, clearing and stale res
   for (const failure of [{ status: 500, json: async () => ({ error: 'route_detail_invalid' }) }, { status: 500, json: async () => ({ error: 'secret/path stack' }) }, new Error('secret/path'), { status: 200, json: async () => { throw new Error('private'); } }]) {
     reply = failure; await openRouteDetail(row, source);
     assert.doesNotMatch(zipBody(elements).children[0].textContent, /secret|stack|private/);
-    assert.match(zipBody(elements).children[0].textContent, /无法.*(route_detail_invalid|internal_error|server_unreachable)/);
+    assert.match(zipBody(elements).children[0].textContent, /^无法.*请稍后重试。$/);
+    assert.match(zipBody(elements).children[1].children[1].textContent, /^(route_detail_invalid|internal_error|server_unreachable)$/);
+    assert.equal(zipBody(elements).children.length, 2);
   }
   let release;
   reply = { status: 200, json: async () => new Promise((resolve) => { release = resolve; }) };

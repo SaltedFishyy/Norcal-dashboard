@@ -497,6 +497,7 @@ test('MVR-P4 polygon constants match the daytime basemap specification', () => {
     hover: { fillOpacityIncrease: .2, color: '#ffffff', opacity: 1, weight: 2 },
     selectedRoute: { fillOpacity: .85, color: '#0A101E', opacity: .9, weight: 1.2 },
     selectedZip: { fillOpacity: .9, color: '#334155', opacity: 1, weight: 3 },
+    siblings: { fillOpacity: .28, color: '#0A101E', opacity: .4, weight: .6 },
     dimmed: { fillOpacity: .15, color: '#0A101E', opacity: .25, weight: .6 },
     outside: { fillOpacity: .05, color: '#0A101E', opacity: .12, weight: .5 },
   });
@@ -577,4 +578,16 @@ test('MZL-T7 fill scale snaps inclusively around the default', async () => {
 test('route search sorts names naturally and preserves ties', () => {
   const routes = ['SFO01-10', 'SFO01-9', 'sfo01-9', '', null].map(route_name => ({ route_name }));
   assert.deepEqual(searchRoutes(routes, '').matches, [routes[1], routes[2], routes[0], routes[3], routes[4]]);
+});
+
+
+test('UX3 selected route siblings retain visibility without changing other states', () => {
+  const selected = selectRoute({ route_id: 1, station: 'A' });
+  const sibling = { route_id: 2, station: 'A', dsp_name: 'Other' };
+  const style = polygonStyle(sibling, selected, 'route', 'A');
+  assert.equal(style.fillOpacity, 0.28); assert.equal(style.opacity, 0.4);
+  assert.equal(style.fillColor, polygonStyle(sibling, selectRoute(3), 'route', 'A').fillColor);
+  assert.equal(polygonStyle({ ...sibling, station: 'B' }, selected, 'route', 'A').fillOpacity, POLYGON_STYLE.outside.fillOpacity);
+  assert.equal(polygonStyle(sibling, clearSelection(), 'route', 'A', 'Selected').fillOpacity, POLYGON_STYLE.dimmed.fillOpacity);
+  assert.equal(polygonStyle(sibling, clearSelection(), 'route', 'A').fillOpacity, POLYGON_STYLE.focused.fillOpacity);
 });

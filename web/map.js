@@ -80,8 +80,17 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   dateSelect?.addEventListener('change', () => changeDate(dateSelect.value || null));
   element('date-latest')?.addEventListener('click', () => changeDate(null));
   updateDateView();
-  const updateSelection = next => { selection = next; view.applySelection(selection); panel.applySelection(selection); };
-  const deselect = () => { zipSequence++; panel.searchStatus('success'); updateSelection(clearSelection(focus())); };
+  let previousView = null;
+  const updateSelection = next => {
+    if (!selection.route && !selection.zip && (next.route || next.zip))
+      previousView = { center: view.map.getCenter(), zoom: view.map.getZoom() };
+    selection = next; view.applySelection(selection); panel.applySelection(selection);
+  };
+  const deselect = (restore = false) => {
+    zipSequence++; panel.searchStatus('success'); updateSelection(clearSelection(focus()));
+    if (restore && previousView) view.map.setView(previousView.center, previousView.zoom);
+    previousView = null;
+  };
   const view = createMapView({ leaflet, protomaps, document: doc, fetch: request,
     onDsp: value => changeDsp(value),
     onColorMode: mode => { colorMode = mode; view.setColorMode(colorMode); panel.setColorMode(colorMode); },
@@ -89,7 +98,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       zipSequence++; panel.searchStatus('success');
       const route = stationData?.routes.find(row => row.route_id === properties.route_id);
       updateSelection(selectZip({ ...properties, route, fetched_at: stationData?.stations?.find(station => station.code === properties.station)?.fetched_at }, properties.station));
-    }, onClear: deselect,
+    }, onClear: () => deselect(),
     onBasemapError: () => {
       element('basemap-message').hidden = false;
       element('basemap-message').textContent = t.basemapError;
@@ -99,7 +108,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     updateSelection(selectRoute(stationData.routes.find(row => row.route_id === routeId)));
     view.fitRoute(routeId);
   };
-  const panel = createMapPanel({ document: doc, onClear: deselect, onRoute: chooseRoute, onSearch: searchQuery });
+  const panel = createMapPanel({ document: doc, onClear: () => deselect(true), onRoute: chooseRoute, onSearch: searchQuery, linkContext: () => ({ district: districtSelect.value, date: viewDate }) });
   let basemapStarted = false, startupCalled = false;
   let resolveBasemap, rejectBasemap;
   const basemapReady = new Promise((resolve, reject) => { resolveBasemap = resolve; rejectBasemap = reject; });
@@ -181,7 +190,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       element('warehouse-message').textContent = warehouseText.loadError;
     }
   }
-  function clear() { districtCache = null; dspSelect.disabled = true; zipSequence++; stationData = null; selection = clearSelection(focus()); view.clear(); panel.clear(); }
+  function clear() { previousView = null; districtCache = null; dspSelect.disabled = true; zipSequence++; stationData = null; selection = clearSelection(focus()); view.clear(); panel.clear(); }
   function status(state, value, technical) {
     message.replaceChildren();
     message.textContent = value;
@@ -267,6 +276,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     }
   }
   async function loadStation({ reuseCache = false } = {}) {
+    previousView = null;
     const current = ++sequence, station = focus(), district = districtSelect.value;
     if (warehouseDistrict !== district) { warehouseSequence++; warehouseLayer.clear(); warehouseDistrict = undefined; }
     const cached = districtCache;
@@ -306,7 +316,11 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       if (response.status !== 200) { showError(data?.error); return; }
       districts = data.districts;
       const params = new URLSearchParams(search);
+      const routeParam = params.get('route'), zipParam = params.get('zip');
+      const route = /^[1-9]\d*$/.test(routeParam || '') && Number.isSafeInteger(Number(routeParam)) ? routeParam : null;
+      const zip = /^\d{5}$/.test(zipParam || '') ? zipParam : null;
       selected = chooseSelection({ districts, urlDistrict: params.get('district'), urlStation: params.get('station'), saved: readSelection(storage, districts) });
+      if ((params.has('station') || params.has('route') || params.has('zip')) && selected.station) scope = 'station';
       populateDistricts(doc, districtSelect, districts); districtSelect.value = selected.district;
       populateStations(doc, stationSelect, currentDistrict(), true);
       stationSelect.value = scope === 'district' ? '' : selected.station || '';
@@ -314,9 +328,34 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       stationsLoaded = true;
       await loadDays();
       if (current !== sequence) return;
-      await loadStation();
+      const loading = loadStation(), loadSequence = sequence, loadZipSequence = zipSequence;
+      const loaded = await loading;
+      if (!loaded || sequence !== loadSequence || zipSequence !== loadZipSequence || !firstStart) return;
+      const stationRoutes = stationData.routes.filter(row => row.station === focus());
+      const day = days.find(item => item.day === viewDate);
+      const empty = viewDate && (stationData.empty === true || !stationRoutes.length || (day && !day.stations_with_data?.includes(focus())));
+      if (empty) return;
+      if (zip) {
+        element('search').value = zip;
+        await searchQuery(zip, true);
+      } else if (route) {
+        const match = stationRoutes.find(row => String(row.route_id) === route);
+        if (match) chooseRoute(match.route_id);
+        else panel.searchStatus('error', '该日数据中找不到该线路');
+      }
     } catch { status('error', t.stationsError); }
-    finally { if (firstStart) startBasemaps(); }
+    finally {
+      if (firstStart) {
+        const params = new URLSearchParams(search);
+        if (params.has('route') || params.has('zip')) {
+          const url = new URL(pageUrl, 'http:' + '//map.local');
+          url.searchParams.delete('route'); url.searchParams.delete('zip');
+          pageUrl = url.pathname + url.search + url.hash;
+          navigation?.replaceState(null, '', pageUrl);
+        }
+        startBasemaps();
+      }
+    }
   }
   function retainedZipHint() {
     const query = element('search').value || '';

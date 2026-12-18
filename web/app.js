@@ -1,6 +1,6 @@
 import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, volumeSourceTitles, appendTechnical, PRODUCT_NAME } from './format.js';
+import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, renderVolumeNote, appendTechnical, PRODUCT_NAME } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
 
@@ -77,7 +77,7 @@ let dsp = null;
 let districts = [], selected = {}, stationsLoaded = false, sequence = 0;
 let renderedData, pendingLoad, renderedRows = new Map(), zipSequence = 0;
 let selectedRoute = null, localFilter = '', highlightedRoute = null;
-let detailZip = null, detailNeedsRefresh = false;
+let detailZip = null, detailNeedsRefresh = false, initialLinkPending = true;
 const zipForm = document.getElementById('profile-zip-form');
 const zipInput = document.getElementById('profile-zip');
 const zipResult = document.getElementById('profile-zip-result');
@@ -113,7 +113,7 @@ function selectRoute(id, options = {}) {
   } else target.button.scrollIntoView({ block: 'nearest' });
   if (changed || detailNeedsRefresh || options.highlightZip) {
     detailNeedsRefresh = false; detailZip = options.highlightZip || null;
-    return openRouteDetail(target.row, target.button, renderedData.fetched_at, { date: viewDate, ...options });
+    return openRouteDetail(target.row, target.button, renderedData.fetched_at, { date: viewDate, district: selected.district, ...options });
   }
 }
 zipInput?.addEventListener('input', () => {
@@ -198,16 +198,7 @@ function render(result, data) {
     fragment.append(button);
   }
   rows.append(fragment);
-  if (volumeNote) {
-    for (const source of ['dms', 'mixed']) {
-      if (!visibleRows.some(row => row.total_volume_source === source && Number.isFinite(routeVolume(row)))) continue;
-      const item = node('span', undefined, 'profile-volume-note-item');
-      const marker = node('span', undefined, `volume-source volume-source--${source}`);
-      marker.setAttribute('aria-hidden', 'true');
-      item.append(marker, node('span', volumeSourceTitles[source])); volumeNote.append(item);
-    }
-    volumeNote.hidden = !volumeNote.children.length;
-  }
+  renderVolumeNote(volumeNote, visibleRows, row => row.total_volume_source);
   if (renderedRows.size) selectRoute(renderedRows.has(selectedRoute) ? selectedRoute : renderedRows.keys().next().value);
   else rows.append(node('p', profileText.noMatchingRoutes));
 
@@ -231,17 +222,18 @@ function load() {
   pendingLoad = loadProfiles();
   return pendingLoad;
 }
-function loadStation() {
+function loadStation(onProfilesStart) {
   const current = ++sequence;
   render(pageState({ loading: true }));
   pendingLoad = (async () => {
     await loadDays();
-    if (current === sequence) return loadProfiles();
+    if (current === sequence) return loadProfiles(onProfilesStart);
   })();
   return pendingLoad;
 }
-async function loadProfiles() {
+async function loadProfiles(onStart) {
   const current = ++sequence;
+  onStart?.(current);
   render(pageState({ loading: true }));
   if (!selected.station) { render({ state: 'empty', message: '暂无数据：该片区没有站点快照。' }); return; }
   try {
@@ -258,6 +250,9 @@ async function loadProfiles() {
 
 async function start() {
   const current = ++sequence;
+  const firstStart = initialLinkPending;
+  initialLinkPending = false;
+  const params = new URLSearchParams(globalThis.location?.search || '');
   render(pageState({ loading: true })); stationSelect.disabled = true; districtSelect.disabled = true;
   try {
     const response = await fetch('/api/districts', { cache: 'no-store' });
@@ -265,13 +260,33 @@ async function start() {
     if (current !== sequence) return;
     if (response.status !== 200) { render(pageState({ status: response.status, data })); return; }
     districts = data.districts;
-    const params = new URLSearchParams(globalThis.location?.search || '');
     selected = chooseSelection({ districts, urlDistrict: params.get('district'), urlStation: params.get('station'), saved: readSelection(undefined, districts) });
     populateDistricts(document, districtSelect, districts); districtSelect.value = selected.district;
     populateStations(document, stationSelect, districts.find(item => item.id === selected.district)); stationSelect.value = selected.station || '';
     stationsLoaded = true;
-    await loadStation();
+    const routeParam = params.get('route'), zipParam = params.get('zip');
+    const route = /^[1-9]\d*$/.test(routeParam || '') && Number.isSafeInteger(Number(routeParam)) ? routeParam : null;
+    const zip = /^\d{5}$/.test(zipParam || '') ? zipParam : null;
+    let loadSequence;
+    const loadZipSequence = zipSequence;
+    const loadedData = await loadStation(current => { loadSequence = current; });
+    // Only apply the link if no newer station load or ZIP search superseded it.
+    if (!firstStart || !loadedData || sequence !== loadSequence || zipSequence !== loadZipSequence || (viewDate && loadedData.empty === true)) return;
+    if (zip) {
+      zipInput.value = zip;
+      await searchZip();
+    } else if (route) {
+      if (renderedRows.has(route)) await selectRoute(route);
+      else zipFeedback(viewDate ? '该日数据中找不到该线路' : '当前快照中找不到该线路');
+    }
   } catch { if (current === sequence) render(pageState({ failed: true })); }
+  finally {
+    if (firstStart && globalThis.location && globalThis.history && (params.has('route') || params.has('zip'))) {
+      const url = new URL(location.href);
+      url.searchParams.delete('route'); url.searchParams.delete('zip');
+      history.replaceState(null, '', url.href);
+    }
+  }
 }
 async function switchTo({ district, station }) {
   localFilter = ''; if (zipInput) zipInput.value = '';
@@ -360,8 +375,7 @@ async function highlightZipRoute(routeId, parts, zip, current) {
     zipFeedback(`${parts.join(' · ')} · 该线路的 ZIP 明细中没有这个 ZIP`);
   }
 }
-zipForm?.addEventListener('submit', async event => {
-  event.preventDefault();
+async function searchZip() {
   const current = ++zipSequence, zip = zipInput.value.trim();
   clearZipHighlight();
   zipButton.disabled = false;
@@ -399,6 +413,7 @@ zipForm?.addEventListener('submit', async event => {
     }
   } catch { if (current === zipSequence) zipFeedback('ZIP 查询失败，请稍后重试', true); }
   finally { if (current === zipSequence) zipButton.disabled = false; }
-});
+}
+zipForm?.addEventListener('submit', event => { event.preventDefault(); return searchZip(); });
 retry.addEventListener('click', () => stationsLoaded && selected.station ? load() : start());
-void start();
+export const startup = start();

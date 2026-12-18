@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, summarizeMetric } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain } from '../../web/route-detail.js';
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
 test('RH-T2 metric summary skips null, uses latest known day, boundaries and zero', () => {
@@ -182,6 +182,41 @@ test('PC historical chart preserves 300 by 88 coordinates', async t => {
   assert.deepEqual(all(svg).filter(n => n.attributes.class === 'rh-change-marker').map(n => [Number(n.attributes.x1), Number(n.attributes.x2), Number(n.attributes.y1), Number(n.attributes.y2)]), [xs[1], xs[2]].map(x => [x, x, 6, 82]));
 });
 
+test('UX3 gaps connect only known points without filling or extending gaps', async t => {
+  const h = harness(t);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  const day = n => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+  const data = { available: true, latest_day: today, changes: [], points: Array.from({ length: 18 }, (_, i) => ({ day: day(27 - i), pickup_volume: i + 1 })) };
+  data.points = data.points.filter((_, i) => ![3, 4, 10].includes(i));
+  h.setHistory(() => reply(data)); await openRouteDetail(route); await tick();
+  const check = (svg, overview) => {
+    const circles = all(svg).filter(n => n.tag === 'circle');
+    const dashed = all(svg).filter(n => n.attributes['stroke-dasharray']);
+    assert.equal(dashed.length, 2);
+    for (const [line, indices] of dashed.map((line, i) => [line, [[2, 3], [7, 8]][i]])) {
+      assert.deepEqual([line.attributes.x1, line.attributes.y1, line.attributes.x2, line.attributes.y2], indices.flatMap(i => [circles[i].attributes.cx, circles[i].attributes.cy]));
+      assert.equal(line.attributes.stroke, 'currentColor'); assert.equal(line.attributes['stroke-opacity'], '0.4');
+      assert.equal(line.attributes['stroke-dasharray'], '4 4'); assert.equal(line.attributes['stroke-width'], '2');
+      assert.equal(line.attributes['pointer-events'], 'none');
+      assert.equal(line.attributes['vector-effect'], overview ? 'non-scaling-stroke' : undefined);
+    }
+    assert.equal(all(svg).filter(n => n.tag === 'polyline').length, 3);
+    if (overview) {
+      const polygons = all(svg).filter(n => n.tag === 'polygon');
+      assert.equal(polygons.length, 3);
+      for (const polygon of polygons) {
+        const xs = polygon.attributes.points.split(' ').map(p => Number(p.split(',')[0]));
+        for (const line of dashed) assert.ok(Math.max(...xs) <= Number(line.attributes.x1) || Math.min(...xs) >= Number(line.attributes.x2));
+      }
+    }
+  };
+  check(all(h.nodes['detail-content']).find(n => n.tag === 'svg'), true);
+  await h.tabs()[1].onclick(); await h.history().children[0].children[1].listeners.click();
+  check(all(h.history()).find(n => n.tag === 'svg'), false);
+  data.points = [data.points[0]]; await h.history().children[0].children[1].listeners.click();
+  assert.equal(all(h.history()).filter(n => n.attributes['stroke-dasharray']).length, 0);
+});
+
 test('PC-G overview fill starts at fifteen known days', async t => {
   const h = harness(t);
   for (const count of [14, 15]) {
@@ -229,7 +264,7 @@ test('PL pending 30-day request is shared, and stale routes or isCurrent cannot 
 
 test('PL overview unavailable and network failure hide metric trends and use existing RH messages', async t => {
   const h = harness(t);
-  for (const [read, message] of [[() => reply({ available: false }), '当前数据源不支持历史'], [() => { throw Error('private'); }, '无法加载线路历史 (server_unreachable)。']]) {
+  for (const [read, message] of [[() => reply({ available: false }), '当前数据源不支持历史'], [() => { throw Error('private'); }, '无法加载线路历史，请稍后重试。']]) {
     h.setHistory(read); await openRouteDetail(route); await tick();
     assert.ok(text(h.nodes['detail-content']).includes(message));
     assert.ok(all(h.nodes['detail-content']).filter(n => n.className === 'rh-trend').every(n => n.hidden));
@@ -237,6 +272,10 @@ test('PL overview unavailable and network failure hide metric trends and use exi
     await h.tabs()[1].onclick(); const before = h.calls.length;
     await h.history().children[0].children[1].listeners.click();
     assert.equal(h.calls.length, before); assert.ok(text(h.history()).includes(message));
+    if (message.startsWith('无法')) {
+      assert.equal(all(h.history()).filter(n => n.className === 'technical-info').length, 1);
+      assert.ok(text(h.history()).includes('server_unreachable'));
+    }
   }
 });
 
@@ -250,7 +289,7 @@ test('PL-T4 pointer snaps to calendar days, gaps hide, units and change text mat
   const charts = all(h.history()).filter(n => n.className === 'pl-chart-container');
   for (const [i, expected] of ['1,478 件', 'PPH 23.41', '19.98 mi', '8 个 ZIP'].entries()) {
     const [svg, tip] = charts[i].children;
-    assert.equal(svg.attributes.tabindex, '0'); assert.match(svg.attributes['aria-label'], /缺失日期断开/);
+    assert.equal(svg.attributes.tabindex, '0'); assert.match(svg.attributes['aria-label'], /缺失日期以虚线连接/);
     assert.equal(tip.attributes['aria-live'], 'polite');
     for (const px of [-100, 8, 150, 292, 500]) {
       svg.listeners.pointermove({ clientX: 100 + px });
@@ -301,4 +340,44 @@ test('PL-T4 keyboard skips gaps, touch outside, blur, tab/period/route cleanup r
   await h.tabs()[1].onclick(); key('ArrowRight'); await openRouteDetail({ ...route, route_id: 900102 });
   assert.equal(tip.hidden, true); assert.equal(h.listeners.get('pointerdown').size, 0);
   assert.ok(!all(h.history()).includes(tip));
+});
+
+
+test('UX3 y domain provides a minimum span and nice equal tick steps', () => {
+  assert.equal(yDomain([1]), null);
+  assert.equal(yDomain([]), null);
+  assert.deepEqual(yDomain([0, 0]), { min: 0, max: 1, ticks: [0, 0.5, 1] });
+  const domain = yDomain([1094, 1118, 1100]);
+  assert.ok(domain.min <= 1094 && domain.max >= 1118);
+  assert.ok((1118 - 1094) / (domain.max - domain.min) * 64 / 88 <= 0.25);
+  assert.ok(yDomain([0, 1]).min >= 0);
+  assert.ok(yDomain([-2, -1]).min <= -2);
+  for (const values of [[1094, 1118], [1, 3], [0.01, 0.012], [-2, 3]]) {
+    const { ticks } = yDomain(values), step = ticks[1] - ticks[0];
+    assert.ok(Math.abs((ticks[2] - ticks[1]) - step) < step * 1e-9);
+    const normalized = step / 10 ** Math.floor(Math.log10(step));
+    assert.ok([1, 2, 5, 10].some(n => Math.abs(n - normalized) < 1e-9));
+  }
+});
+
+test('UX3 axis labels and footer remain in place across metric switches', async t => {
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  await openRouteDetail(route); await tick();
+  const overview = () => all(h.nodes['detail-content']);
+  const section = overview().find(n => n.className === 'pl-overview-trend');
+  const heading = section.children[0], footer = section.children[2];
+  assert.equal(footer.className, 'pl-updated');
+  assert.ok(!all(heading).includes(footer));
+  const labels = () => overview().filter(n => n.className === 'pl-chart-y-label');
+  assert.deepEqual(labels().map(n => n.textContent), ['200', '100', '0']);
+  assert.ok(labels().every(n => n.attributes['aria-hidden'] === 'true'));
+  const controls = overview().find(n => n.className === 'pc-trend-controls');
+  controls.children[1].listeners.click();
+  assert.deepEqual(labels().map(n => n.textContent), ['21.00', '20.00', '19.00']);
+  controls.children[0].listeners.click();
+  assert.equal(overview().filter(n => n.className === 'pl-updated').length, 1);
+  await h.tabs()[1].onclick();
+  const charts = all(h.history()).filter(n => n.className === 'pl-chart-container');
+  assert.deepEqual(charts.map(chart => all(chart).filter(n => n.className === 'pl-chart-y-label').length), [2, 2, 0, 2]);
+  assert.deepEqual(all(charts[0]).filter(n => n.className === 'pl-chart-y-label').map(n => n.textContent), ['200', '0']);
 });

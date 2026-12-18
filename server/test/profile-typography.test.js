@@ -2,6 +2,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = name => readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
+test('ZIP map links stay in the cell layout with a fixed click target', async () => {
+  const css = await source('styles.css');
+  assert.match(css, /\.profile-page \.pl-zips td:last-child \{ display: flex; align-items: center; justify-content: center; gap: 6px; \}/);
+  const link = css.match(/\.profile-page \.zip-map-link \{([^}]+)\}/)[1];
+  assert.doesNotMatch(link, /position:\s*absolute/);
+  assert.match(link, /flex: none;[^}]*width: 24px; height: 24px/);
+  assert.match(css, /@media \(max-width: 750px\)[^\n]*\.profile-page \.zip-map-link \{ width: 32px; height: 32px; \}/);
+});
 test('MC-T1b shared difficulty grades and map overlay rules', async () => {
   const { gradeClass } = await import('../../web/difficulty.js');
   for (const [level, color] of [['S', '#C084FC'], ['A', '#F87171'], ['B', '#FACC15'], ['C', '#4ADE80'], ['D', '#4ADE80']]) {

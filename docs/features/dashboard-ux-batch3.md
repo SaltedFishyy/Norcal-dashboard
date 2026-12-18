@@ -1,6 +1,6 @@
 # 看板顺手度第 3 批（Dashboard UX Batch 3，UX3）
 
-状态：**Approved（UX3-Q1 已定：虚线连接）— 待实现授权**
+状态：**已实现并提交（UX3-T1..T6，2026-12-18）— 待 Product Owner UI 签字；未发布到 3000**
 
 来源：`docs/reviews/dashboard-ux-review-2026-12.md` 的 H6、H3、M4，加第 1 批留下的两处小尾巴。Product Owner 2026-12-17 选定下一步写这一批（“写第 3 批 spec”）。第 2 批（KPI / 口径）等 UX-Q6，第 4 批（站点总览 / 地图配色）与设计稿一起定，都不在本批。
 
@@ -152,4 +152,44 @@
 
 ## 11. 实现记录（Implementation Notes）
 
-（实现后填写）
+2026-12-17，Codex 实现（Mode A），Claude 审查；2026-12-18 Product Owner 确认后提交并推送，待 UI 签字。
+
+- **UX3-T1**（3 轮）
+  - `web/date-view.js` 新增共享 `pageLink`。
+  - 地图页 `start()` 首次读取 `route` / `zip`：`zip` 优先，不论是否执行都在 `finally` 中清除这两个参数；带 `station` / `route` / `zip` 参数时使用站点范围。
+  - 档案页详情标题行加“在地图中查看”，ZIP 表最后一列在难度方框右侧加地图图标（不新增列）。
+  - 修复轮：第 1 轮补“不执行也要清参数”和边界测试；第 2 轮修图标与难度方框重叠（改为 flex 并排，间距 6px）。
+- **UX3-T2**（2 轮）
+  - 档案页 `start()` 读取 `route` / `zip`，抽出 `searchZip()` 与表单共用；`loadStation(onProfilesStart)` 回报本次加载序号，用于判断是否被新的加载或 ZIP 查询抢先。
+  - 地图卡片加“查看档案”链接，`createMapPanel` 新增 `linkContext`。
+  - 第 1 轮修复：
+    - 首次定位改为 `await`，原先没等待的查询会串到其他测试文件，导致完整测试失败并挂起。本机 Node v24 下 `node --test server/test/` 在一个进程里跑完所有测试文件。
+    - 档案页模块导出 `startup` promise 供测试等待。
+- **UX3-T3**（1 轮）
+  - 新增纯函数 `yDomain`：最小跨度为最大绝对值的 10%，按 1/2/5 取刻度。
+  - y 轴标签用 HTML 叠加（`.pl-chart-y-label`）：大图 3 个、小图 2 个。
+  - y 轴范围只按当前窗口内的点计算。
+  - 更新时间移到趋势卡片底部。
+  - 原历史图坐标快照（0/100/200）刚好与新规则一致，没有修改。
+- **UX3-T5**（1 轮）
+  - 缺失日两侧的有效点之间画浅虚线：`currentColor`，不透明度 0.4，`4 4`，`pointer-events: none`。
+  - 读屏文字改为“缺失日期以虚线连接”。
+- **UX3-T4**（1 轮）
+  - `fitRoute` / `fitZip` 按信息卡片实际宽度留右侧 padding；`ZIP_FIT_MAX_ZOOM = 13`。
+  - “清除选择”按钮回到选中前的视图，点空白处不动地图。
+  - 新增 `POLYGON_STYLE.siblings`（0.28 / 0.4），只用于“选中线路时同站其他线路”。
+- **UX3-T6**（1 轮）
+  - `loadError` / `detailError` / `detailNetworkError` 和历史加载失败的主文字去掉错误码，错误码移到“技术信息”。
+  - 新增共享 `renderVolumeNote`，地图列表底部 `#map-volume-note` 与档案页共用。
+- **检查**
+  - `npm test`：1046 / 1046 通过，正常退出；`git diff --check` 通过。
+  - 3200 浏览器检查：
+    - 档案页 ↔ 地图跳转：线路和 ZIP 都能定位，地址栏参数自动清除；
+    - 趋势图：y 轴标签正常，更新时间不与图重叠，SFO01-004 显示虚线；
+    - 地图：1440×900 下选中区块与卡片不重叠，清除选择回到原视图，ZIP 定位缩放 ≤ 13；
+    - 地图来源说明显示 2 种来源；
+    - 375 宽：档案页无横向滚动。
+  - 无残留 headless Chrome。
+- **已知小差异 / 既有问题（未在本批修）**
+  - 档案页通过 `?zip=` 打开时，ZIP 定位正确，但搜索框为空（spec 3.1 写“把 ZIP 填进搜索框”）。
+  - 地图页 375 宽时，页头 `#map-updated` 超出 3px，页面可以横向滚动 3px。这是既有问题，不是本批引入的。

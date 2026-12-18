@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks, pacificToday } from '../../web/date-view.js';
+import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks, pacificToday, pageLink } from '../../web/date-view.js';
 import { createStaticReader, isStaticPath } from '../src/api/static-files.js';
 import { fileURLToPath } from 'node:url';
 
 test('DV shared dates validate calendar days and preserve URL context', async () => {
+  assert.equal(pageLink('/map', { district: 'north cal', station: 'A', route: 12, date: '2026-11-08' }), '/map?district=north+cal&station=A&route=12&date=2026-11-08');
+  assert.equal(pageLink('/map', { zip: '00001', station: null }), '/map?zip=00001');
   for (const value of ['', '?date=no', '?date=2026-02-29', '?date=2026-11-08&date=2026-11-09']) assert.equal(readViewDate(value), null);
   assert.equal(readViewDate('?date=2024-02-29'), '2024-02-29');
   assert.equal(withViewDate('/map?station=A&date=2026-11-08#zip', null), '/map?station=A#zip');
