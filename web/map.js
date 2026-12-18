@@ -103,9 +103,16 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       element('basemap-message').hidden = false;
       element('basemap-message').textContent = t.basemapError;
     } });
-  const chooseRoute = routeId => {
+  const chooseRoute = async routeId => {
     zipSequence++; panel.searchStatus('success');
-    updateSelection(selectRoute(stationData.routes.find(row => row.route_id === routeId)));
+    const route = stationData.routes.find(row => row.route_id === routeId);
+    if (scope === 'station' && route.station !== focus()
+      && currentDistrict()?.stations.some(station => station.code === route.station)) {
+      stationSelect.value = route.station;
+      const switching = changeStation(), switchSequence = zipSequence;
+      if (!await switching || switchSequence !== zipSequence) return;
+    }
+    updateSelection(selectRoute(route));
     view.fitRoute(routeId);
   };
   const panel = createMapPanel({ document: doc, onClear: () => deselect(true), onRoute: chooseRoute, onSearch: searchQuery, linkContext: () => ({ district: districtSelect.value, date: viewDate }) });
@@ -216,7 +223,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       if (enter) {
         const { exact, matches } = filteredRoutes(stationData?.routes || [], query, focus(), dsp);
         const route = exact || (matches.length === 1 ? matches[0] : undefined);
-        if (route) chooseRoute(route.route_id);
+        if (route) await chooseRoute(route.route_id);
       }
       return;
     }
@@ -340,7 +347,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
         await searchQuery(zip, true);
       } else if (route) {
         const match = stationRoutes.find(row => String(row.route_id) === route);
-        if (match) chooseRoute(match.route_id);
+        if (match) await chooseRoute(match.route_id);
         else panel.searchStatus('error', '该日数据中找不到该线路');
       }
     } catch { status('error', t.stationsError); }

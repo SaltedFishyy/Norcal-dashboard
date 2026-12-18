@@ -879,6 +879,38 @@ test('MS-T2 warnings collapse, multi-Station ZIP keeps Station and highlights on
   assert.equal(e['map-conflicts-details'].hidden, true); assert.equal(e['map-conflicts-details'].open, false);
 });
 
+test('route search switches station, preserves results and ignores superseded selections', async () => {
+  const { buildDistrictMap } = await import('../src/route-map/route-map.js');
+  const { elements: e, page, replies, reply, requests, map } = await fixture('?station=MOCKA');
+  const districts = [{ id: 'mock', name_zh: '测试片区', stations: [{ code: 'MOCKA', has_snapshot: true }, { code: 'MOCKB', has_snapshot: true }] }];
+  const source = profiles();
+  source.stations.MOCKA.rows[0].route_name = 'MOCKA-001';
+  source.stations.MOCKB.rows[0].route_name = 'MOCKB-001';
+  const data = buildDistrictMap({ profiles: source, districts, district: 'mock', boundaries: boundaries() });
+  replies.push(reply(200, { districts }), reply(200, data)); await page.start();
+  e['map-search'].value = '001'; await e['map-search'].listeners.input();
+  const button = name => e['map-routes'].children.find(node => node.tagName === 'button' && node.children[1].children[0].textContent.includes(name));
+  const count = requests.length, fits = map.fits.length;
+  await button('MOCKB-001').listeners.click();
+  assert.equal(e['map-station'].value, 'MOCKB');
+  assert.equal(button('MOCKB-001').attributes['aria-pressed'], 'true');
+  assert.equal(e['map-search'].value, '001'); assert.ok(button('MOCKA-001'));
+  assert.ok(map.fits.length > fits); assert.equal(requests.length, count);
+  const sameFits = map.fits.length;
+  await button('MOCKB-001').listeners.click();
+  assert.equal(requests.length, count); assert.equal(map.fits.length, sameFits + 1);
+  const first = button('MOCKA-001').listeners.click();
+  const last = button('MOCKB-001').listeners.click();
+  await Promise.all([first, last]);
+  assert.equal(e['map-station'].value, 'MOCKB');
+  assert.equal(button('MOCKB-001').attributes['aria-pressed'], 'true');
+  assert.equal(button('MOCKA-001').attributes['aria-pressed'], 'false');
+  e['map-station'].value = ''; await e['map-station'].listeners.change();
+  await button('MOCKA-001').listeners.click();
+  assert.equal(e['map-station'].value, ''); assert.equal(button('MOCKA-001').attributes['aria-pressed'], 'true');
+  assert.equal(requests.length, count);
+});
+
 test('DS map selectors, grouped overview, Station focus, ZIP search and manual persistence', async () => {
   const values = new Map(), writes = [];
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); writes.push([key, value]); } };
@@ -908,10 +940,8 @@ test('DS map selectors, grouped overview, Station focus, ZIP search and manual p
   e['map-search'].value = 'Mock-C'; await e['map-search'].listeners.input();
   assert.equal(e['map-routes'].children[0].children[1].children[0].textContent, 'Mock-C');
   const fits = map.fits.length; const requestCount = requests.length;
-  await page.searchQuery('Mock-C', true); assert.equal(map.fits.length, fits); assert.equal(requests.length, requestCount);
-  assert.equal(e['map-station'].value, 'MOCKA');
-  const active = groups.filter(group => !map.removed.includes(group) && !group.options.pane && group.layers.length > 1).at(-1);
-  assert.ok(active.layers.every(layer => layer.feature.properties.station === 'MOCKA'));
+  await page.searchQuery('Mock-C', true); assert.ok(map.fits.length > fits); assert.equal(requests.length, requestCount);
+  assert.equal(e['map-station'].value, 'MOCKB');
   const saved = values.get('nc-ops-console.selection');
   replies.push(reply(200, { ...lookupZip({ profiles: profiles(), boundaries: boundaries(), postalCode: '00009' }), station: 'OTHER' }));
   const beforeOutside = map.fits.length; await page.searchQuery('00009', true);

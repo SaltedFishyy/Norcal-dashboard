@@ -51,12 +51,23 @@ test('PC-T8 ZIP typography and list header boundaries', async () => {
     /\.profile-page #profile-routes \{[^}]*scroll-snap-type: y proximity;/,
     /\.profile-page \.profile-route \{[^}]*scroll-snap-align: start;/,
     /\.profile-page \.pl-zips td \{ height: 56px;/,
-    /\.profile-page \.pl-zips td:first-child \{ font-size: var\(--pc-fs-section\); font-weight: 600;/,
+    /\.profile-page \.pl-zips td:first-child \{ font-size: var\(--pc-fs-section\); font-weight: 400;/,
     /\.profile-page \.pl-zips td:nth-child\(2\) > span:first-child \{[^}]*font-size: var\(--pc-fs-row\); font-weight: 600; font-variant-numeric: tabular-nums;/,
     /\.profile-page \.pl-zips td:nth-child\(3\), \.profile-page \.pl-zips td:nth-child\(4\) \{ font-size: var\(--pc-fs-section\);/,
     /\.profile-page \.pl-zips \.pl-zip-bar-track \{ height: 8px; border-radius: 4px;/,
     /\.profile-page \.pc-grade, \.map-page \.pc-grade \{[^}]*width: 28px; height: 28px;/,
     /\.profile-page \.pc-grade, [^}]*font-size: var\(--pc-fs-body\);/,
+  ]) assert.match(css, rule);
+});
+test('profile typography keeps title, metrics and station headings distinct', async () => {
+  const css = await source('styles.css');
+  for (const rule of [
+    /\.profile-page #detail-title \{ font-size: var\(--pc-fs-title\); font-weight: 600;/,
+    /\.profile-page \.pc-metric dd \{[^}]*font-size: var\(--fs-22\); font-weight: 600;/,
+    /\.profile-page \.pc-metric-key dd \{ font-size: var\(--pc-fs-key\);/,
+    /\.profile-page \.pc-metric \.price-link \{[^}]*font: inherit;/,
+    /\.profile-page \.profile-station-group \{[^}]*font-size: var\(--pc-fs-section\); font-weight: 600;/,
+    /\.profile-page \.pl-zips h3, \.profile-page \.pl-overview-trend h3 \{ font-size: var\(--pc-fs-section\); font-weight: 600;/,
   ]) assert.match(css, rule);
 });
 test('PC-T7 status and snapshot styles stay scoped to profile', async () => {

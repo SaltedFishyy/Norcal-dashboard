@@ -1,9 +1,18 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain, overviewWindow } from '../../web/route-detail.js';
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
+const tickDate = ms => { const date = new Date(ms); return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`; };
+test('overview window fits sparse days, enforces seven days and retains dense or empty windows', () => {
+  const end = '2026-11-30', last = Date.parse(`${end}T00:00:00Z`) / 86400000;
+  assert.deepEqual(overviewWindow(points(Array(25).fill(null).concat([1, 2, 3, 4, 5])), 'pph', end), { start: last - 6, days: 7, count: 5 });
+  assert.deepEqual(overviewWindow(points([...Array(19).fill(null), 1, null, 2, null, 3, null, 4, null, 5, null, 6]), 'pph', end), { start: last - 10, days: 11, count: 6 });
+  assert.deepEqual(overviewWindow(points([1, ...Array(29).fill(null)]), 'pph', end), { start: last - 29, days: 30, count: 1 });
+  assert.deepEqual(overviewWindow(points(Array(15).fill(1)), 'pph', end), { start: last - 29, days: 30, count: 15 });
+  assert.deepEqual(overviewWindow([], 'pph', end), { start: last - 29, days: 30, count: 0 });
+});
 test('RH-T2 metric summary skips null, uses latest known day, boundaries and zero', () => {
   assert.deepEqual(summarizeMetric(points([null]), 'pph'), { current: null, current_day: null, avg: null, max: null, min: null, trend: null });
   assert.equal(summarizeMetric(points([1, 2, null]), 'pph').current, 2);
@@ -160,7 +169,11 @@ test('PC overview chart keeps gaps, geometry and pointer snapping when stretched
   assert.equal(all(svg).filter(n => n.tag === 'polygon').length, 0); // PC-G omits sparse fills.
   assert.equal(all(svg).filter(n => n.tag === 'polyline').length, 1);
   const circles = all(svg).filter(n => n.tag === 'circle');
-  assert.deepEqual(circles.map(n => Number(n.attributes.cx)), [4, 2, 1].map(n => 800 * 8 / 300 + (29 - n) / 29 * (800 * 284 / 300)));
+  assert.deepEqual(circles.map(n => Number(n.attributes.cx)), [4, 2, 1].map(n => 800 * 8 / 300 + (6 - n) / 6 * (800 * 284 / 300)));
+  assert.match(svg.attributes['aria-label'], /最近 7 天/);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  const date = n => tickDate(Date.parse(`${today}T00:00:00Z`) - n * 86400000);
+  assert.deepEqual(overview.find(n => n.className === 'pc-trend-ticks').children.map(n => n.textContent), [6, 4, 3, 1, 0].map(date));
   assert.deepEqual(circles.map(n => Number(n.attributes.cy)), [0, 100, 200].map(v => 200 * 76 / 88 - v / 200 * 200 * 64 / 88));
   assert.ok(Math.abs(Number(circles[2].attributes.cy) - 200 * 12 / 88) < 1e-10);
   svg.getBoundingClientRect = () => ({ left: 100, top: 0, width: 400, height: 140 });
@@ -225,6 +238,12 @@ test('PC-G overview fill starts at fifteen known days', async t => {
     h.setHistory(() => reply(data));
     await openRouteDetail(route); await tick();
     const svg = all(h.nodes['detail-content']).find(n => n.tag === 'svg');
+    assert.match(svg.attributes['aria-label'], new RegExp(`最近 ${count === 15 ? 30 : 14} 天`));
+    if (count === 15) {
+      const last = Date.parse(`${today}T00:00:00Z`);
+      const expected = Array.from({ length: 5 }, (_, i) => tickDate(last - (29 - Math.round(i * 29 / 4)) * 86400000));
+      assert.deepEqual(all(h.nodes['detail-content']).find(n => n.className === 'pc-trend-ticks').children.map(n => n.textContent), expected);
+    }
     assert.equal(all(svg).filter(n => n.tag === 'polygon').length, count === 15 ? 1 : 0);
     assert.equal(all(svg).filter(n => n.tag === 'circle').length, count);
     let notices = all(h.nodes['detail-content']).filter(n => n.className === 'pc-trend-sparse');

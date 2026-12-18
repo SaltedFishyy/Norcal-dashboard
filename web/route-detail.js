@@ -273,6 +273,13 @@ function niceDomain(min, max, nonnegative, step) {
 }
 // PC-G display rule: sparse overview charts omit the area fill.
 const OVERVIEW_FILL_MIN_DAYS = 15;
+export function overviewWindow(points, key, end) {
+  const last = dayNumber(end), start = last - 29;
+  const byDay = new Map(points.map(point => [dayNumber(point.day), point[key]]));
+  const valid = [...byDay].filter(([day, value]) => day >= start && day <= last && Number.isFinite(value)).map(([day]) => day);
+  const first = valid.length && valid.length < OVERVIEW_FILL_MIN_DAYS ? Math.min(...valid, last - 6) : start;
+  return { start: first, days: last - first + 1, count: valid.length };
+}
 function sparkline(points, key, days, end, changes, label, { width = 300, height = 88, overview = false } = {}) {
   const container = element('div', undefined, 'pl-chart-container');
   const tooltip = element('div', '', 'pl-chart-tooltip');
@@ -504,14 +511,12 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       hideChartTips();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
       const [key, label] = metrics[index];
-      const start = dayNumber(end) - 29;
-      const byDay = new Map(data.points.map(point => [dayNumber(point.day), point[key]]));
-      const count = [...byDay].filter(([day, value]) => day >= start && day <= dayNumber(end) && Number.isFinite(value)).length;
+      const { start, days, count } = overviewWindow(data.points, key, end);
       const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', `近 30 天仅 ${count} 天有数据`, 'pc-trend-sparse') : null;
       trendHeading.replaceChildren(trendHeading.children[0], controls, ...(notice ? [notice] : []));
-      const chart = sparkline(data.points, key, 30, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
+      const chart = sparkline(data.points, key, days, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
       const ticks = element('div', undefined, 'pc-trend-ticks');
-      for (let i = 0; i < 5; i++) ticks.append(element('span', shortDay(new Date((dayNumber(end) - 29 + Math.round(i * 29 / 4)) * 86400000).toISOString().slice(0, 10))));
+      for (let i = 0; i < 5; i++) ticks.append(element('span', shortDay(new Date((start + Math.round(i * (days - 1) / 4)) * 86400000).toISOString().slice(0, 10))));
       trendBody.replaceChildren(chart, ticks);
     }
     for (const [key] of metrics) {
