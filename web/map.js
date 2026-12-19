@@ -1,4 +1,4 @@
-import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
+import { readViewDate, withViewDate, withSelection, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { dspOptions, appendTechnical } from './format.js';
 import { createMapView } from './map-view.js';
 import { createMapPanel } from './map-panel.js';
@@ -382,6 +382,8 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     scope = stationSelect.value ? 'station' : 'district';
     if (stationSelect.value) selected.station = stationSelect.value;
     saveSelection(storage, selected); saveMapScope(storage, scope);
+    pageUrl = withSelection(pageUrl, { district: selected.district, station: focus() });
+    navigation?.replaceState(null, '', pageUrl);
     return loadStation({ reuseCache: true });
   }
   stationSelect.addEventListener('change', changeStation);
@@ -394,6 +396,8 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     if (!selected.station) scope = 'district';
     stationSelect.value = scope === 'district' ? '' : selected.station || '';
     saveSelection(storage, selected); saveMapScope(storage, scope);
+    pageUrl = withSelection(pageUrl, { district: selected.district, station: focus() });
+    navigation?.replaceState(null, '', pageUrl);
     if (warehousePanel.isOpen()) void warehousePanel.load();
     await loadDays();
     if (current !== sequence) return;

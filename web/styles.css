@@ -495,7 +495,7 @@ button, input, select { font-family: inherit; font-size: var(--fs-15); font-vari
   .map-page .map-banners { position: relative; order: -1; left: auto; right: auto; top: auto; width: 100%; }
   .map-page .map-detail-card { position: static; order: 1; width: 100%; max-width: none; max-height: none; }
   .map-page .map-sidebar { order: 2; }
-  .map-page .map-coverage-control { position: static; order: 3; max-width: none; }
+  .map-page .map-coverage-control { position: static; order: 3; width: auto; max-width: none; }
   .map-page .warehouse-legend { margin-left: 0; }
   .map-page #map-coverage-toggle { display: none; }
   .map-page #map-coverage-panel[hidden], .map-page #map-coverage-panel { display: block !important; position: static; width: 100%; max-width: none; max-height: none; }

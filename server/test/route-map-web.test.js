@@ -881,7 +881,8 @@ test('MS-T2 warnings collapse, multi-Station ZIP keeps Station and highlights on
 
 test('route search switches station, preserves results and ignores superseded selections', async () => {
   const { buildDistrictMap } = await import('../src/route-map/route-map.js');
-  const { elements: e, page, replies, reply, requests, map } = await fixture('?station=MOCKA');
+  const urls = [];
+  const { elements: e, page, replies, reply, requests, map } = await fixture('?station=MOCKA', 206, null, { history: { replaceState: (_, __, url) => urls.push(url) } });
   const districts = [{ id: 'mock', name_zh: '测试片区', stations: [{ code: 'MOCKA', has_snapshot: true }, { code: 'MOCKB', has_snapshot: true }] }];
   const source = profiles();
   source.stations.MOCKA.rows[0].route_name = 'MOCKA-001';
@@ -893,6 +894,7 @@ test('route search switches station, preserves results and ignores superseded se
   const count = requests.length, fits = map.fits.length;
   await button('MOCKB-001').listeners.click();
   assert.equal(e['map-station'].value, 'MOCKB');
+  assert.equal(new URL(urls.at(-1), 'http://localhost').searchParams.get('station'), 'MOCKB');
   assert.equal(button('MOCKB-001').attributes['aria-pressed'], 'true');
   assert.equal(e['map-search'].value, '001'); assert.ok(button('MOCKA-001'));
   assert.ok(map.fits.length > fits); assert.equal(requests.length, count);
@@ -2897,4 +2899,28 @@ test('UX3 map selection fits around the card and restores only on button clear',
   e['map-station'].value = 'MOCKA'; await e['map-station'].listeners.change();
   await page.searchQuery(payload().routes[0].route_name, true);
   assert.deepEqual(map.fits.at(-1).options.paddingBottomRight, [16, 16]);
+});
+
+test('map selector changes replace URL and preserve date', async () => {
+  const urls = [];
+  const f = await fixture('?district=mock&station=MOCKA&date=2026-11-08', 206, null, { daysReply: calendarReply, history: { replaceState: (_, __, url) => urls.push(url) } });
+  const districts = [{ id: 'mock', name_zh: 'Mock', stations: [{ code: 'MOCKA', has_snapshot: true }, { code: 'MOCKB', has_snapshot: true }] }, { id: 'other', name_zh: 'Other', stations: [{ code: 'OTHER', has_snapshot: true }] }];
+  const { buildDistrictMap } = await import('../src/route-map/route-map.js');
+  const data = buildDistrictMap({ profiles: profiles(), districts, district: 'mock', boundaries: boundaries() });
+  f.replies.push(f.reply(200, { districts }), f.reply(200, data)); await f.page.start();
+  f.elements['map-station'].value = 'MOCKB'; await f.elements['map-station'].listeners.change();
+  let url = new URL(urls.at(-1), 'http://localhost');
+  assert.equal(url.searchParams.get('station'), 'MOCKB');
+  const reload = await fixture(url.search, 206, null, { daysReply: calendarReply });
+  reload.replies.push(reload.reply(200, { districts }), reload.reply(200, data)); await reload.page.start();
+  assert.equal(reload.elements['map-station'].value, 'MOCKB');
+  f.elements['map-station'].value = ''; await f.elements['map-station'].listeners.change();
+  url = new URL(urls.at(-1), 'http://localhost');
+  assert.equal(url.searchParams.has('station'), false); assert.equal(url.searchParams.get('district'), 'mock');
+  f.elements['map-district'].value = 'other';
+  f.replies.push(f.reply(200, { ...data, district: 'other', stations: [], routes: [], missing: [], features: { type: 'FeatureCollection', features: [] }, coverage: { total: 0, mapped: 0, missing: 0, missing_no_zcta: 0, missing_not_checked: 0 } }));
+  await f.elements['map-district'].listeners.change();
+  url = new URL(urls.at(-1), 'http://localhost');
+  assert.equal(url.searchParams.get('district'), 'other'); assert.equal(url.searchParams.has('station'), false);
+  assert.equal(url.searchParams.get('date'), '2026-11-08');
 });

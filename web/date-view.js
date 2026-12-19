@@ -19,6 +19,13 @@ export function withViewDate(href, date) {
   if (date) url.searchParams.set('date', date);
   return /^https?:/.test(href) ? url.href : url.pathname + url.search + url.hash;
 }
+export function withSelection(href, { district, station }) {
+  const url = new URL(href, 'http:' + '//date-view.local');
+  url.searchParams.set('district', district);
+  if (station) url.searchParams.set('station', station);
+  else url.searchParams.delete('station');
+  return /^https?:/.test(href) ? url.href : url.pathname + url.search + url.hash;
+}
 export function apiUrl(path, params, date) {
   const search = new URLSearchParams(params);
   search.delete('date');

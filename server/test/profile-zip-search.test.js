@@ -587,7 +587,7 @@ test('UX3 ZIP URL takes priority and follows cross-station lookup once', async t
   assert.equal(f.e['profile-station'].value, 'MOCKB');
   assert.match(f.result(), /ZIP 00123/);
   assert.ok(descendants(f.e['detail-content']).some(node => node.className === 'zip-target'));
-  assert.equal(globalThis.location.search, '?district=first&station=MOCKA');
+  assert.equal(globalThis.location.search, '?district=second&station=MOCKB');
   const count = f.calls.filter(url => url.startsWith('/api/route-map/zip')).length;
   await f.e['profile-station'].listeners.change();
   assert.equal(f.calls.filter(url => url.startsWith('/api/route-map/zip')).length, count);
@@ -769,4 +769,14 @@ test('PAS-T3 cross-district ZIP switches and returning to a station retains its 
   assert.equal(f.e['profile-district'].value, 'second');
   assert.equal(f.e['profile-station'].value, 'MOCKC');
   assert.ok(f.calls.includes('/api/route-profiles?station=MOCKC'));
+});
+
+test('selection changes replace profile URL while preserving the date', async t => {
+  const f = await fixture(t, '?district=first&station=MOCKA&date=2026-11-08');
+  f.e['profile-station'].value = ''; await f.e['profile-station'].listeners.change();
+  assert.equal(globalThis.location.search, '?district=first&date=2026-11-08');
+  f.e['profile-district'].value = 'second'; await f.e['profile-district'].listeners.change();
+  assert.equal(new URL(globalThis.location.href).searchParams.get('district'), 'second');
+  assert.equal(new URL(globalThis.location.href).searchParams.get('station'), 'MOCKB');
+  assert.equal(new URL(globalThis.location.href).searchParams.get('date'), '2026-11-08');
 });

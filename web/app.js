@@ -1,4 +1,4 @@
-import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
+import { readViewDate, withViewDate, withSelection, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, renderVolumeNote, appendTechnical, PRODUCT_NAME } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
@@ -344,6 +344,7 @@ async function switchTo({ district, station }) {
   districtSelect.value = selected.district;
   populateProfileStations();
   saveSelection(undefined, selected);
+  if (globalThis.location && globalThis.history) history.replaceState(null, '', withSelection(location.href, { district: selected.district, station: allStations ? null : selected.station }));
   clearRouteDetail();
   const loaded = await loadStation();
   if (loaded && previousRow?.station === station && selected.district === district && selected.station === station && !allStations) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readViewDate, withViewDate, apiUrl, dateOptions, formatViewDate, syncNavLinks, pacificToday, pageLink } from '../../web/date-view.js';
+import { readViewDate, withViewDate, withSelection, apiUrl, dateOptions, formatViewDate, syncNavLinks, pacificToday, pageLink } from '../../web/date-view.js';
 import { createStaticReader, isStaticPath } from '../src/api/static-files.js';
 import { fileURLToPath } from 'node:url';
 
@@ -61,4 +61,10 @@ test('date options filter empty days and preserve only the selected empty date',
   assert.equal(dateOptions(days, '2027-01-01')[1].label, '2027/01/01（空）');
   assert.deepEqual(dateOptions([{ day: '2026-12-15', has_data: false }]), [{ value: '', label: '最新' }]);
   assert.equal(dateOptions([{ day: '2025-12-31', has_data: true }])[0].label, '最新（2025/12/31）');
+});
+
+test('selection URL preserves context and handles relative and absolute URLs', () => {
+  assert.equal(withSelection('/map?district=old&station=A&date=2026-11-08#zip', { district: 'new', station: 'B' }), '/map?district=new&station=B&date=2026-11-08#zip');
+  assert.equal(withSelection('https://example.com/?station=A&route=1#top', { district: 'new', station: null }), 'https://example.com/?route=1&district=new#top');
+  assert.equal(withSelection('/map?district=x&station=A', { district: 'x', station: '' }), '/map?district=x');
 });
