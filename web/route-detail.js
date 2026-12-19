@@ -256,8 +256,7 @@ export function yDomain(values) {
   if (upper < max - step * 1e-10) upper = Math.ceil(max / step) * step;
   // Keep both grid intervals equal and on a 1/2/5 step.
   while (upper - lower > 2 * step + step * 1e-10) {
-    const next = [2, 5, 10].find(value => value * magnitude > step + step * 1e-10) * magnitude;
-    return niceDomain(min, max, valid.every(value => value >= 0), next);
+    return niceDomain(min, max, valid.every(value => value >= 0), step);
   }
   return { min: lower, max: upper, ticks: [lower, lower + (upper - lower) / 2, upper] };
 }
@@ -270,6 +269,36 @@ function niceDomain(min, max, nonnegative, step) {
     return niceDomain(min, max, nonnegative, next);
   }
   return { min: lower, max: lower + 2 * step, ticks: [lower, lower + step, lower + 2 * step] };
+}
+export function overviewYDomain(values) {
+  const valid = values.filter(Number.isFinite);
+  if (!valid.length) return null;
+  let min = Math.min(...valid), max = Math.max(...valid);
+  if (min === 0 && max === 0) return { min: 0, max: 5, ticks: [0, 1, 2, 3, 4, 5] };
+  const minimumSpan = 0.03 * Math.max(Math.abs(min), Math.abs(max));
+  if (max - min < minimumSpan) {
+    const center = min / 2 + max / 2;
+    min = center - minimumSpan / 2;
+    max = center + minimumSpan / 2;
+  }
+  const nonnegative = valid.every(value => value >= 0);
+  const magnitude = 10 ** Math.floor(Math.log10((max - min) / 5));
+  let best;
+  for (const factor of [1, 2, 2.5, 5, 10, 20, 25, 50, 100]) {
+    const step = factor * magnitude;
+    let lower = Math.floor(min / step + 1e-10) * step;
+    if (nonnegative) lower = Math.max(0, lower);
+    for (let intervals = 3; intervals <= 5; intervals++) {
+      const upper = lower + intervals * step;
+      if (upper < max - step * 1e-10) continue;
+      if (!best || intervals * step < best.span - step * 1e-10) {
+        const ticks = Array.from({ length: intervals + 1 }, (_, i) => Number((lower + i * step).toPrecision(14)));
+        best = { min: ticks[0], max: ticks.at(-1), ticks, span: intervals * step };
+      }
+    }
+  }
+  const { span, ...domain } = best;
+  return domain;
 }
 // PC-G display rule: sparse overview charts omit the area fill.
 const OVERVIEW_FILL_MIN_DAYS = 15;
@@ -293,7 +322,7 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
   svg.setAttribute('aria-label', `${label}，最近 ${days} 天；缺失日期以虚线连接`);
   svg.setAttribute('class', 'rh-chart');
   const start = dayNumber(end) - days + 1, known = points.filter(p => dayNumber(p.day) >= start && dayNumber(p.day) < start + days && Number.isFinite(p[key]));
-  const values = known.map(p => p[key]), domain = yDomain(values);
+  const values = known.map(p => p[key]), domain = overview ? overviewYDomain(values) : yDomain(values);
   const { min, max } = domain ?? { min: 0, max: 0 };
   const leftPad = width * 8 / 300, span = width * 284 / 300;
   const x = day => leftPad + (dayNumber(day) - start) / (days - 1) * span;
@@ -307,7 +336,7 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
   const yLabels = [];
   if (domain) {
     const labels = overview ? [...domain.ticks].reverse() : [domain.max, domain.min];
-    const fractions = overview ? [12 / 88, 44 / 88, 76 / 88] : [12 / 88, 76 / 88];
+    const fractions = labels.map((_, index) => (12 + 64 * index / (labels.length - 1)) / 88);
     labels.forEach((value, index) => {
       const tick = element('span', formatNumber(value, chartMetrics[key].digits, chartMetrics[key].digits), 'pl-chart-y-label');
       tick.setAttribute('aria-hidden', 'true');
@@ -316,8 +345,10 @@ function sparkline(points, key, days, end, changes, label, { width = 300, height
     });
     container.setAttribute('data-y-labels', '');
   }
-  if (overview) for (const fraction of [12 / 88, 44 / 88, 76 / 88])
+  if (overview && domain) for (let i = 0; i < domain.ticks.length; i++) {
+    const fraction = (12 + 64 * i / (domain.ticks.length - 1)) / 88;
     shape('line', { x1: leftPad, x2: width - leftPad, y1: height * fraction, y2: height * fraction, stroke: '#1F2A3A', 'vector-effect': 'non-scaling-stroke' });
+  }
   for (const day of new Set(changes.map(change => change.day))) {
     if (dayNumber(day) >= start && dayNumber(day) <= dayNumber(end))
       shape('line', { x1: x(day), x2: x(day), y1: height * 6 / 88, y2: height * 82 / 88, class: 'rh-change-marker' });

@@ -706,7 +706,8 @@ button, input, select { font-family: inherit; font-size: var(--fs-15); font-vari
 .profile-page .pl-overview-trend .pl-updated { margin-top: 8px; }
 .profile-page .pl-overview-trend { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .profile-page .pl-overview-trend > div:nth-child(2) { display: flex; flex: 1; flex-direction: column; }
-.profile-page .pl-overview-trend .pl-chart-container { flex: none; height: clamp(200px, 26vh, 260px); color: var(--pc-accent); }
+.profile-page .pl-overview-trend .pl-chart-container { flex: none; height: 280px; color: var(--pc-accent); }
+@media (max-width: 750px) { .profile-page .pl-overview-trend .pl-chart-container { height: 220px; } }
 .profile-page .pl-overview-trend .rh-chart { position: absolute; inset: 0; width: 100%; height: 100%; }
 .profile-page .pc-trend-ticks { display: flex; justify-content: space-between; color: var(--pc-label); font-size: 12px; }
 .profile-page .pl-heading { display: block; }

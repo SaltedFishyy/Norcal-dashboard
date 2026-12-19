@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain, overviewWindow } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain, overviewYDomain, overviewWindow } from '../../web/route-detail.js';
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
 const tickDate = ms => { const date = new Date(ms); return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`; };
@@ -379,6 +379,35 @@ test('UX3 y domain provides a minimum span and nice equal tick steps', () => {
   }
 });
 
+test('overview domains use tight finite nice ticks and preserve the minimum span', () => {
+  const examples = [
+    [[252, 264, 260, 271, 272, 288], [250, 260, 270, 280, 290]],
+    [[1886, 1903, 1971, 1966, 1965, 1952], [1880, 1900, 1920, 1940, 1960, 1980]],
+    [[22.81, 22.94, 23.4, 23.78, 24.05, 24.66], [22.5, 23, 23.5, 24, 24.5, 25]],
+  ];
+  for (const [values, expected] of examples) {
+    const domain = overviewYDomain(values);
+    assert.deepEqual(domain.ticks, expected);
+    assert.ok((Math.max(...values) - Math.min(...values)) / (domain.max - domain.min) >= 0.7);
+  }
+  assert.equal(overviewYDomain([]), null);
+  for (const values of [[0], [100], [100, 100.01], [-5], [0, 0.01]]) {
+    const domain = overviewYDomain(values);
+    assert.ok(domain.ticks.length >= 4 && domain.ticks.length <= 6);
+    assert.ok(domain.ticks.every(Number.isFinite));
+    assert.ok(domain.max - domain.min >= 0.03 * Math.max(...values.map(Math.abs)) - 1e-10);
+    if (values.every(value => value >= 0)) assert.ok(domain.min >= 0);
+  }
+});
+
+test('history domains remain finite when the step crosses a magnitude', () => {
+  for (const values of [[1886, 1903, 1971, 1966, 1965, 1952], [90, 99], [900, 990], ...Array.from({ length: 400 }, (_, i) => [i * 3 - 600, i * 3 - 600 + (i % 31)])]) {
+    const domain = yDomain(values);
+    assert.ok(domain.ticks.every(Number.isFinite));
+    assert.ok(domain.min <= Math.min(...values) && domain.max >= Math.max(...values));
+  }
+});
+
 test('UX3 axis labels and footer remain in place across metric switches', async t => {
   const h = harness(t); h.setHistory(() => reply(fixture()));
   await openRouteDetail(route); await tick();
@@ -388,11 +417,13 @@ test('UX3 axis labels and footer remain in place across metric switches', async 
   assert.equal(footer.className, 'pl-updated');
   assert.ok(!all(heading).includes(footer));
   const labels = () => overview().filter(n => n.className === 'pl-chart-y-label');
-  assert.deepEqual(labels().map(n => n.textContent), ['200', '100', '0']);
+  assert.deepEqual(labels().map(n => n.textContent), ['200', '150', '100', '50', '0']);
+  const svg = overview().find(n => n.tag === 'svg');
+  assert.equal(all(svg).filter(n => n.attributes.stroke === '#1F2A3A').length, labels().length);
   assert.ok(labels().every(n => n.attributes['aria-hidden'] === 'true'));
   const controls = overview().find(n => n.className === 'pc-trend-controls');
   controls.children[1].listeners.click();
-  assert.deepEqual(labels().map(n => n.textContent), ['21.00', '20.00', '19.00']);
+  assert.deepEqual(labels().map(n => n.textContent), ['20.40', '20.20', '20.00', '19.80', '19.60']);
   controls.children[0].listeners.click();
   assert.equal(overview().filter(n => n.className === 'pl-updated').length, 1);
   await h.tabs()[1].onclick();

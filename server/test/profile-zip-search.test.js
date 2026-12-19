@@ -167,7 +167,8 @@ test('PL narrow CSS and banners retain contained scrolling after legacy cleanup'
   assert.match(narrow, /#profile-routes \{[^}]*max-height: 60vh; max-height: 60dvh/);
   // PC-H replaces the nested secondary grid with a responsive six-item grid.
   assert.match(css, /\.pc-metrics \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(css, /\.pl-overview-trend \.pl-chart-container \{[^}]*height: clamp\(200px, 26vh, 260px\)/);
+  assert.match(css, /\.pl-overview-trend \.pl-chart-container \{[^}]*height: 280px/);
+  assert.match(css, /@media \(max-width: 750px\) \{ \.profile-page \.pl-overview-trend \.pl-chart-container \{ height: 220px;/);
   assert.match(narrow, /\.profile-detail-pane \{[^}]*min-height: 100vh; min-height: 100dvh/, 'short/loading detail can still align with the viewport top');
   assert.match(css, /#profile-date-notice \{[^}]*font-size: var\(--fs-14\); border: 0/);
   assert.match(css, /#profile-date-latest \{[^}]*font-size: inherit; padding: 2px 6px/);
