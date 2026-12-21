@@ -23,6 +23,39 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
+const pickupExplanation = '来自 DMS 线路领件数，和上方“总单量”（ZIP 日报汇总）来源不同，数字可能不一致。';
+let closeInfoTip = () => {};
+export function infoTipOffset(left, right, viewportWidth) {
+  return Math.max(8 - left, Math.min(0, viewportWidth - 8 - right));
+}
+function infoTip() {
+  const wrapper = element('span', undefined, 'pc-info-wrap');
+  const button = element('button', 'ⓘ', 'pc-info'), tip = element('span', pickupExplanation, 'pc-info-tip');
+  const id = `pc-info-${++infoTip.id}`;
+  button.type = 'button'; button.title = pickupExplanation;
+  button.setAttribute('aria-label', '说明：领件量（DMS）');
+  button.setAttribute('aria-describedby', id); button.setAttribute('aria-expanded', 'false');
+  tip.id = id; tip.setAttribute('role', 'tooltip'); tip.hidden = true;
+  const close = () => { tip.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  const show = () => {
+    tip.style.transform = '';
+    tip.hidden = false;
+    const bounds = tip.getBoundingClientRect();
+    tip.style.transform = `translateX(${infoTipOffset(bounds.left, bounds.right, window.innerWidth)}px)`;
+    button.setAttribute('aria-expanded', 'true'); closeInfoTip = close;
+  };
+  button.addEventListener('click', () => {
+    const open = tip.hidden; closeInfoTip();
+    if (open) show();
+  });
+  button.addEventListener('focus', () => {
+    if (button.matches(':focus-visible')) { closeInfoTip(); show(); }
+  });
+  button.addEventListener('blur', close);
+  button.addEventListener('keydown', event => { if (event.key === 'Escape') { close(); event.stopPropagation(); } });
+  wrapper.append(button, tip); return wrapper;
+}
+infoTip.id = 0;
 function difficulty(value) {
   if (value === null || value === undefined || value === '') return element('span', '—');
   return element('span', formatValue(value), `difficulty tone-${difficultyTone(value)}`);
@@ -48,7 +81,6 @@ function metricCards(row, options) {
     const number = key === 'pickup_volume' ? routeVolume(row) : row[key];
     value.textContent = formatNumber(number, digits, digits);
     const trend = element('small', '', 'rh-trend');
-    if (key === 'pickup_volume') trend.title = '来自 DMS 领件量历史';
     trend.hidden = true; trends.set(key, trend);
     item.append(element('dt', label), value, trend);
     const note = key === 'pickup_volume' && Number.isFinite(number) && volumeSourceNotes[row.total_volume_source];
@@ -71,11 +103,32 @@ function metricCards(row, options) {
   }
   return { cards, trends };
 }
+export const ZIP_DETAIL_STALE_DAYS = 30;
+const pacificDate = value => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+};
+export function zipDetailAgeDays(fetchedAt, today) {
+  const day = pacificDate(fetchedAt);
+  if (!day || typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return null;
+  const current = new Date(`${today}T00:00:00Z`);
+  if (!Number.isFinite(current.getTime()) || current.toISOString().slice(0, 10) !== today) return null;
+  return (current.getTime() - Date.parse(`${day}T00:00:00Z`)) / 86400000;
+}
 function updatedFooter(fetchedAt, data) {
   const footer = element('footer', undefined, 'pl-updated');
   for (const [label, time] of [[t.profileUpdated, fetchedAt], [t.detailUpdated, data?.fetched_at]]) {
     const node = element('span', `${label}：${formatUpdated(time)}`);
     if (formatUpdated(time) !== '—') node.title = time;
+    if (label === t.detailUpdated && zipDetailAgeDays(time, pacificToday()) > ZIP_DETAIL_STALE_DAYS) {
+      const badge = element('span', '数据较旧', 'pc-stale-badge');
+      badge.title = `熟手 PPH / ZIP 难度来自 ${formatViewDate(pacificDate(time))}，已超过 ${ZIP_DETAIL_STALE_DAYS} 天`;
+      node.append(badge);
+    }
     footer.append(node);
   }
   return footer;
@@ -445,6 +498,20 @@ function trendText(trend) {
   return trend === 'flat' ? '持平' : !trend || trend === 'insufficient' ? '数据不足'
     : `${trend.direction === 'up' ? '↑' : '↓'} ${formatNumber(Math.abs(trend.pct) * 100, 0)}%`;
 }
+export function trendLabel(stats, { days, prefix = '' }) {
+  const text = trendText(stats.trend);
+  return `${prefix}${text}${text === '数据不足' ? '' : ` · 较 ${days} 天均值`}`;
+}
+function renderTrend(node, stats, options) {
+  const label = trendLabel(stats, options), separator = label.indexOf(' · ');
+  if (separator < 0) { node.textContent = label; return; }
+  node.replaceChildren(element('span', label.slice(0, separator)), element('wbr'), element('span', label.slice(separator)));
+}
+function trendTitle(stats, points, key, days, digits) {
+  const count = points.filter(point => typeof point[key] === 'number' && Number.isFinite(point[key])).length;
+  const prefix = key === 'pickup_volume' ? '来自 DMS 领件量历史。' : '';
+  return `${prefix}最新 ${shortDay(stats.current_day)}：${formatNumber(stats.current, digits, digits)}；近 ${days} 天 ${count} 天有数据，均值 ${formatNumber(stats.avg, digits, digits)}；±5% 内算持平`;
+}
 // PC-K3: a metric is sparse when fewer than half of the selected days have values.
 function sparseHistoryDayCount(points, key, days, end) {
   const start = dayNumber(end) - days + 1;
@@ -462,10 +529,11 @@ function renderHistory(target, data, days, end) {
   if (data.former_names?.length) target.append(element('p', `曾用名：${data.former_names.join('、')}`, 'detail-note'));
   if (!points.length) { target.append(element('p', '暂无历史数据', 'detail-status')); return; }
   const cards = element('div', undefined, 'rh-cards');
-  for (const [key, label, digits] of [['pickup_volume', '领件量', 0], ['pph', 'PPH', 2], ['first_mile_distance', '首公里距离 (mile)', 2], ['zip_count', 'ZIP 数量', 0]]) {
+  for (const [key, label, digits] of [['pickup_volume', '领件量（DMS）', 0], ['pph', 'PPH', 2], ['first_mile_distance', '首公里距离 (mile)', 2], ['zip_count', 'ZIP 数量', 0]]) {
     const stats = summarizeMetric(points, key), card = element('section', undefined, 'rh-card');
     const heading = element('div', undefined, 'rh-heading'), sparse = sparseHistoryDayCount(points, key, days, end);
     heading.append(element('h3', label));
+    if (key === 'pickup_volume') heading.append(infoTip());
     if (sparse !== null) heading.append(element('span', `仅 ${sparse} 天有数据`, 'rh-sparse'));
     card.append(heading, element('p', formatNumber(stats.current, digits), 'rh-current'),
       element('p', `${shortDay(stats.current_day)} 的数据`, 'rh-date'));
@@ -473,8 +541,10 @@ function renderHistory(target, data, days, end) {
     for (const [name, value, places] of [['平均', stats.avg, 1], ['最高', stats.max, digits], ['最低', stats.min, digits]]) {
       const item = element('div'); item.append(element('dt', name), element('dd', formatNumber(value, places, places))); list.append(item);
     }
-    const trend = stats.trend;
-    card.append(list, element('p', trendText(trend), 'rh-trend'), sparkline(points, key, days, end, changes, label));
+    const trend = element('p', undefined, 'rh-trend');
+    renderTrend(trend, stats, { days });
+    trend.title = trendTitle(stats, points, key, days, digits);
+    card.append(list, trend, sparkline(points, key, days, end, changes, label));
     cards.append(card);
   }
   target.append(cards);
@@ -532,26 +602,29 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
     }
     const controls = element('div', undefined, 'pc-trend-controls');
     controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', '趋势指标');
-    const metrics = [['pickup_volume', '领件量'], ['pph', t.pph]];
+    const metrics = [['pickup_volume', '领件量（DMS）'], ['pph', t.pph]];
     const buttons = metrics.map(([key, label], index) => {
       const button = element('button', label); button.type = 'button'; controls.append(button);
       button.addEventListener('click', () => selectMetric(index)); return button;
     });
-    trendHeading.replaceChildren(trendHeading.children[0], controls);
+    const info = infoTip();
+    trendHeading.replaceChildren(trendHeading.children[0], controls, info);
     function selectMetric(index) {
       hideChartTips();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
       const [key, label] = metrics[index];
       const { start, days, count } = overviewWindow(data.points, key, end);
       const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', `近 30 天仅 ${count} 天有数据`, 'pc-trend-sparse') : null;
-      trendHeading.replaceChildren(trendHeading.children[0], controls, ...(notice ? [notice] : []));
+      trendHeading.replaceChildren(trendHeading.children[0], controls, info, ...(notice ? [notice] : []));
       const chart = sparkline(data.points, key, days, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
       const ticks = element('div', undefined, 'pc-trend-ticks');
       for (let i = 0; i < 5; i++) ticks.append(element('span', shortDay(new Date((start + Math.round(i * (days - 1) / 4)) * 86400000).toISOString().slice(0, 10))));
       trendBody.replaceChildren(chart, ticks);
     }
     for (const [key] of metrics) {
-      const trend = trends.get(key); trend.textContent = trendText(summarizeMetric(data.points, key).trend); trend.hidden = false;
+      const trend = trends.get(key), stats = summarizeMetric(data.points, key);
+      renderTrend(trend, stats, { days: 30, prefix: key === 'pickup_volume' ? 'DMS 领件量 ' : '' });
+      trend.title = trendTitle(stats, data.points, key, 30, key === 'pickup_volume' ? 0 : 2); trend.hidden = false;
     }
     selectMetric(0);
   });

@@ -773,3 +773,13 @@ button, input, select { font-family: inherit; font-size: var(--fs-15); font-vari
 .profile-page .pl-overview-trend .pl-chart-y-label { width: 48px; font-size: 14px; }
 .profile-page .pl-overview-trend .pl-chart-container[data-y-labels] { padding-left: 52px; }
 .profile-page .pl-overview-trend .pl-chart-container[data-y-labels] .rh-chart { left: 52px; width: calc(100% - 52px); }
+
+.profile-page .pc-info-wrap { position: relative; display: inline-flex; max-width: 100%; }
+.profile-page .pc-info { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--pc-muted); cursor: pointer; }
+.profile-page .pc-info:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.profile-page .pc-info-tip { position: absolute; z-index: 3; top: 100%; right: 0; width: max-content; max-width: min(260px, calc(100vw - 32px)); box-sizing: border-box; padding: 5px 7px; border: 1px solid #8592ad; border-radius: 4px; background: rgb(16 24 40 / 95%); color: #e9eef9; font-size: 12px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+.profile-page .pc-info-tip[hidden] { display: none; }
+.profile-page .rh-trend span { white-space: nowrap; }
+.profile-page .rh-heading .pc-info-tip { right: auto; left: 0; }
+
+.profile-page .pl-updated .pc-stale-badge { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid #F5B544; border-radius: 4px; color: #F5B544; }

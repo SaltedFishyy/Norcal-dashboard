@@ -1,6 +1,6 @@
 # 看板顺手度第 2 批（Dashboard UX Batch 2，UX2）
 
-状态：**Approved（Product Owner 2026-12-18“都可以，开始”）— 实现中（UX2-T1、T2）**
+状态：**Approved（Product Owner 2026-12-18“都可以，开始”）— 已实现（UX2-T1、T2），已提交并发布到 3000（Product Owner 2026-12-21“提交并推送，然后发布”），待 Product Owner UI 签字**
 
 来源：`docs/reviews/dashboard-ux-review-2026-12.md` 的 H4、M1、M8。规则都已在 `docs/open-questions.md` 中由 Product Owner 2026-12-17 确定（UX-Q1、UX-Q5），本批不新增业务规则。
 
@@ -98,4 +98,11 @@
 
 ## 11. 实现记录（Implementation Notes）
 
-（实现后填写）
+- 2026-12-18 UX2-T1、UX2-T2 已实现。T1 修了 1 轮：手机上 ⓘ 的说明框超出屏幕；趋势小字在短语中间折行。改后两段各自不换行，只在“·”处折行。
+- 更正：历史标签只有 7 / 30 天两档窗口，3.2 里写的“90 天”不存在。
+- 新增导出：`trendLabel`、`ZIP_DETAIL_STALE_DAYS`、`zipDetailAgeDays`。说明框由 `infoTip` 生成（模块内部函数），在 ≤750px 时会自动收在屏幕内。
+- 3200 检查（SFO01-003）：
+  - 趋势小字：`DMS 领件量 ↑ 9% · 较 30 天均值`、`↑ 7% · 较 30 天均值`；历史卡片：`↑ 6% · 较 7 天均值`；
+  - ZIP 详情 10/05 时显示“数据较旧”；
+  - 1440 和 375 宽度下说明框都在屏幕内，没有横向溢出。
+- `npm test` 1068 个全部通过。代码未提交，等 Product Owner UI 签字。

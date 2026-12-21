@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, summarizeMetric, yDomain, overviewYDomain, overviewWindow } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, summarizeMetric, trendLabel, infoTipOffset, yDomain, overviewYDomain, overviewWindow, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
 const tickDate = ms => { const date = new Date(ms); return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`; };
@@ -26,14 +26,16 @@ test('RH-T2 metric summary skips null, uses latest known day, boundaries and zer
 });
 class Element {
   constructor(tag = 'div') { this.tag = tag; this.children = []; this.attributes = {}; this.listeners = {}; this.style = {}; this.textContent = ''; }
+  get textContent() { return this._textContent + this.children.map(child => child.textContent).join(''); }
+  set textContent(value) { this._textContent = value; this.children = []; }
   append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
+  replaceChildren(...nodes) { this._textContent = ''; this.children = nodes; }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(key, fn) { this.listeners[key] = fn; }
   showModal() { this.open = true; }
   close() { this.open = false; this.listeners.close?.(); }
   focus() { this.focused = true; }
-  getBoundingClientRect() { return { left: 100, top: 0, width: 300, height: 88 }; }
+  getBoundingClientRect() { return { left: 100, right: 400, top: 0, width: 300, height: 88 }; }
   get offsetWidth() { return 100; }
   get offsetHeight() { return 50; }
   contains(node) { return all(this).includes(node); }
@@ -42,8 +44,14 @@ const all = node => [node, ...node.children.flatMap(all)];
 const text = node => all(node).map(n => n.textContent).join(' ');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const reply = data => ({ status: 200, json: async () => data });
+test('info tooltip offset keeps either edge within the viewport', () => {
+  assert.equal(infoTipOffset(-212, 48, 375), 220);
+  assert.equal(infoTipOffset(250, 510, 320), -198);
+  assert.equal(infoTipOffset(500, 760, 1440), 0);
+});
 function harness(t) {
-  const oldDocument = globalThis.document, oldFetch = globalThis.fetch;
+  const oldDocument = globalThis.document, oldFetch = globalThis.fetch, oldWindow = globalThis.window;
+  globalThis.window = { innerWidth: 1440 };
   const nodes = Object.fromEntries(['route-detail', 'detail-content', 'detail-title', 'detail-swatch', 'detail-difficulty', 'detail-summary', 'detail-close'].map(id => [id, new Element()]));
   const listeners = new Map();
   globalThis.document = { getElementById: id => nodes[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag),
@@ -51,7 +59,7 @@ function harness(t) {
     removeEventListener: (type, fn) => listeners.get(type)?.delete(fn) };
   const calls = []; let history = () => reply({ available: false });
   globalThis.fetch = async url => { calls.push(url); return url.includes('route-details?') ? reply({ zips: [] }) : history(url); };
-  t.after(() => { clearRouteDetail(); globalThis.document = oldDocument; globalThis.fetch = oldFetch; });
+  t.after(() => { clearRouteDetail(); globalThis.document = oldDocument; globalThis.fetch = oldFetch; globalThis.window = oldWindow; });
   return { nodes, calls, listeners, setHistory: fn => { history = fn; }, tabs: () => all(nodes['route-detail']).filter(n => n.attributes.role === 'tab'),
     history: () => all(nodes['route-detail']).find(n => n.id === 'detail-history') };
 }
@@ -80,7 +88,7 @@ test('RH-T2 lazy history, tabs and keyboard aria, periods, cards, SVG gaps and s
   assert.equal(h.nodes['detail-content'].hidden, true);
   assert.match(h.calls[2], /days=7$/); assert.equal(h.calls.length, 3);
   const panel = h.history();
-  for (const word of ['最近 7 天中有 3 天数据', '已有 3 天数据', '最近一次出现：', '曾用名：OLD-A、OLD-B', '领件量', '首公里距离 (mile)', 'ZIP 数量', '难度 3 → 4', 'DSP <A> → B', 'ZIP +1 / −0']) assert.ok(text(panel).includes(word), word);
+  for (const word of ['最近 7 天中有 3 天数据', '已有 3 天数据', '最近一次出现：', '曾用名：OLD-A、OLD-B', '领件量（DMS）', '首公里距离 (mile)', 'ZIP 数量', '难度 3 → 4', 'DSP <A> → B', 'ZIP +1 / −0']) assert.ok(text(panel).includes(word), word);
   assert.equal(all(panel).filter(n => n.className === 'rh-card').length, 4);
   // PC-K3 separates the value and its date into distinct elements.
   const firstCard = all(panel).find(n => n.className === 'rh-card');
@@ -141,7 +149,7 @@ test('PL overview trends share summary rules and a single 30-day request with hi
     const data = { available: true, points: points(values).map(p => ({ ...p, pickup_volume: p.pph })), changes: [] };
     h.setHistory(() => reply(data)); await openRouteDetail(route); await tick();
     const overview = all(h.nodes['detail-content']);
-    assert.deepEqual(overview.filter(n => n.className === 'rh-trend').map(n => [n.textContent, n.hidden]), [[expected, false], [expected, false]]);
+    assert.deepEqual(overview.filter(n => n.className === 'rh-trend').map(n => [n.textContent, n.hidden]), [[`DMS 领件量 ${expected === '数据不足' ? expected : `${expected} · 较 30 天均值`}`, false], [expected === '数据不足' ? expected : `${expected} · 较 30 天均值`, false]]);
     assert.equal(overview.filter(n => n.tag === 'svg').length, 1);
     const controls = overview.find(n => n.className === 'pc-trend-controls');
     assert.deepEqual(controls.children.map(n => n.attributes['aria-pressed']), ['true', 'false']);
@@ -155,7 +163,7 @@ test('PL overview trends share summary rules and a single 30-day request with hi
     await h.tabs()[1].onclick();
     await h.history().children[0].children[1].listeners.click();
     assert.equal(h.calls.length, before + 1, 'only 7-day history adds a request');
-    if (values.length) assert.deepEqual(all(h.history()).filter(n => n.className === 'rh-trend').slice(0, 2).map(n => n.textContent), [expected, expected]);
+    if (values.length) assert.deepEqual(all(h.history()).filter(n => n.className === 'rh-trend').slice(0, 2).map(n => n.textContent), [expected === '数据不足' ? expected : `${expected} · 较 30 天均值`, expected === '数据不足' ? expected : `${expected} · 较 30 天均值`]);
     else assert.match(text(h.history()), /暂无历史数据/);
   }
 });
@@ -430,4 +438,65 @@ test('UX3 axis labels and footer remain in place across metric switches', async 
   const charts = all(h.history()).filter(n => n.className === 'pl-chart-container');
   assert.deepEqual(charts.map(chart => all(chart).filter(n => n.className === 'pl-chart-y-label').length), [2, 2, 0, 2]);
   assert.deepEqual(all(charts[0]).filter(n => n.className === 'pl-chart-y-label').map(n => n.textContent), ['200', '0']);
+});
+
+test('UX2 trend labels and accessible pickup explanations', async t => {
+  for (const [trend, expected] of [[{ direction: 'up', pct: .06 }, '↑ 6%'], [{ direction: 'down', pct: -.06 }, '↓ 6%'], ['flat', '持平'], ['insufficient', '数据不足'], [null, '数据不足']]) {
+    for (const days of [7, 30]) assert.equal(trendLabel({ trend }, { days, prefix: 'DMS 领件量 ' }), `DMS 领件量 ${expected}${expected === '数据不足' ? '' : ` · 较 ${days} 天均值`}`);
+  }
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  await openRouteDetail(route); await tick();
+  const overview = all(h.nodes['detail-content']);
+  const controls = overview.find(n => n.className === 'pc-trend-controls');
+  assert.equal(controls.children[0].textContent, '领件量（DMS）');
+  assert.ok(overview.find(n => n.tag === 'svg').attributes['aria-label'].startsWith('领件量（DMS）'));
+  const info = overview.find(n => n.className === 'pc-info');
+  assert.equal(info.type, 'button'); assert.equal(info.attributes['aria-label'], '说明：领件量（DMS）');
+  assert.match(info.title, /ZIP 日报汇总/);
+  const tip = overview.find(n => n.id === info.attributes['aria-describedby']);
+  assert.equal(tip.attributes.role, 'tooltip'); assert.equal(tip.hidden, true);
+  info.listeners.click(); assert.equal(tip.hidden, false); assert.equal(info.attributes['aria-expanded'], 'true');
+  info.listeners.click(); assert.equal(tip.hidden, true);
+  info.listeners.click(); info.listeners.keydown({ key: 'Escape', stopPropagation() {} }); assert.equal(tip.hidden, true);
+  const chips = overview.filter(n => n.className === 'rh-trend');
+  assert.match(chips[0].title, /近 30 天 3 天有数据，均值 100；±5% 内算持平$/);
+  assert.match(chips[1].title, /均值 20\.00；±5% 内算持平$/);
+  await h.tabs()[1].onclick();
+  let history = all(h.history());
+  assert.ok(history.some(n => n.tag === 'h3' && n.textContent === '领件量（DMS）'));
+  assert.ok(history.some(n => n.className === 'pc-info' && n.attributes['aria-label'] === '说明：领件量（DMS）'));
+  assert.match(history.find(n => n.className === 'rh-trend').textContent, /较 7 天均值/);
+  await h.history().children[0].children[1].listeners.click();
+  history = all(h.history()); assert.match(history.find(n => n.className === 'rh-trend').textContent, /较 30 天均值/);
+});
+
+
+test('UX2 ZIP detail age uses Pacific calendar days and validates input', () => {
+  for (const [date, age] of [['2026-11-19T20:00:00Z', 29], ['2026-11-18T20:00:00Z', 30], ['2026-11-17T20:00:00Z', 31]]) {
+    assert.equal(zipDetailAgeDays(date, '2026-12-18'), age);
+  }
+  assert.equal(ZIP_DETAIL_STALE_DAYS, 30);
+  assert.equal(zipDetailAgeDays('2026-11-18T00:30:00Z', '2026-12-18'), 31);
+  for (const value of [null, undefined, '', 'invalid']) assert.equal(zipDetailAgeDays(value, '2026-12-18'), null);
+  for (const day of [null, 'invalid', '2026-02-30']) assert.equal(zipDetailAgeDays('2026-11-18T20:00:00Z', day), null);
+});
+
+test('UX2 stale badge appears only on old ZIP detail timestamps', async t => {
+  const h = harness(t);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  const timestamp = days => new Date(Date.parse(`${today}T12:00:00Z`) - days * 86400000).toISOString();
+  for (const [detail, expected] of [[timestamp(31), true], [timestamp(30), false], [null, false]]) {
+    globalThis.fetch = async url => url.includes('route-details?') ? reply({ zips: [], fetched_at: detail }) : reply({ available: false });
+    await openRouteDetail(route, timestamp(100), undefined, { date: '2026-01-01' });
+    const footer = all(h.nodes['detail-content']).find(n => n.className === 'pl-updated');
+    assert.equal(all(footer.children[0]).some(n => n.className === 'pc-stale-badge'), false);
+    const badge = all(footer.children[1]).find(n => n.className === 'pc-stale-badge');
+    assert.equal(Boolean(badge), expected);
+    if (badge) {
+      assert.equal(badge.textContent, '数据较旧');
+      const date = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit' }).format(new Date(detail));
+      assert.equal(badge.title, `熟手 PPH / ZIP 难度来自 ${date}，已超过 30 天`);
+    }
+    if (!detail) assert.match(footer.children[1].textContent, /—/);
+  }
 });
