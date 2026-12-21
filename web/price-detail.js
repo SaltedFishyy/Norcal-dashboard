@@ -1,3 +1,4 @@
+import { element } from './dom.js';
 import { formatPrice, formatUpdated, formatValue } from './format.js';
 
 const text = {
@@ -14,12 +15,6 @@ const text = {
 };
 const codes = new Set(['invalid_route_id', 'internal_error', 'not_found', 'method_not_allowed']);
 let sequence = 0, trigger, dialog, content, title, station;
-const element = (tag, value, className) => {
-  const node = document.createElement(tag);
-  if (value !== undefined) node.textContent = value;
-  if (className) node.className = className;
-  return node;
-};
 function initialize() {
   if (dialog?.ownerDocument === document) return;
   dialog = element('dialog'); dialog.id = 'price-detail';

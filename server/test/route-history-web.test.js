@@ -1,7 +1,14 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, summarizeMetric, trendLabel, infoTipOffset, yDomain, overviewYDomain, overviewWindow, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
+import { openRouteDetail, clearRouteDetail, infoTipOffset, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
+import { summarizeMetric, trendLabel, yDomain, overviewYDomain, overviewWindow } from '../../web/route-chart.js';
+import { isStaticPath } from '../src/api/static-files.js';
+
+test('chart and DOM modules are static paths', () => {
+  assert.equal(isStaticPath('/route-chart.js'), true);
+  assert.equal(isStaticPath('/dom.js'), true);
+});
 
 const points = values => values.map((v, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, pph: v }));
 const tickDate = ms => { const date = new Date(ms); return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`; };
