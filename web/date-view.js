@@ -56,3 +56,12 @@ export function syncNavLinks(document, date) {
     link.setAttribute('href', withViewDate(link.getAttribute('href'), date));
   }
 }
+
+export const pacificDate = value => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+};

@@ -1,4 +1,5 @@
-import { apiUrl, formatViewDate, pacificToday, pageLink } from './date-view.js';
+import { infoTip } from './info-tip.js';
+import { apiUrl, formatViewDate, pacificToday, pacificDate, pageLink } from './date-view.js';
 import { openPriceDetail } from './price-detail.js';
 import { element } from './dom.js';
 import { hideChartTips, summarizeMetric, shortDay, dayNumber, OVERVIEW_FILL_MIN_DAYS, overviewWindow, sparkline, formatHistoryChange, renderTrend, trendTitle, sparseHistoryDayCount } from './route-chart.js';
@@ -18,38 +19,6 @@ const columns = [
   ['占比', 'zip_volume', 'share'], [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
 ];
 const pickupExplanation = '来自 DMS 线路领件数，和上方“总单量”（ZIP 日报汇总）来源不同，数字可能不一致。';
-let closeInfoTip = () => {};
-export function infoTipOffset(left, right, viewportWidth) {
-  return Math.max(8 - left, Math.min(0, viewportWidth - 8 - right));
-}
-function infoTip() {
-  const wrapper = element('span', undefined, 'pc-info-wrap');
-  const button = element('button', 'ⓘ', 'pc-info'), tip = element('span', pickupExplanation, 'pc-info-tip');
-  const id = `pc-info-${++infoTip.id}`;
-  button.type = 'button'; button.title = pickupExplanation;
-  button.setAttribute('aria-label', '说明：领件量（DMS）');
-  button.setAttribute('aria-describedby', id); button.setAttribute('aria-expanded', 'false');
-  tip.id = id; tip.setAttribute('role', 'tooltip'); tip.hidden = true;
-  const close = () => { tip.hidden = true; button.setAttribute('aria-expanded', 'false'); };
-  const show = () => {
-    tip.style.transform = '';
-    tip.hidden = false;
-    const bounds = tip.getBoundingClientRect();
-    tip.style.transform = `translateX(${infoTipOffset(bounds.left, bounds.right, window.innerWidth)}px)`;
-    button.setAttribute('aria-expanded', 'true'); closeInfoTip = close;
-  };
-  button.addEventListener('click', () => {
-    const open = tip.hidden; closeInfoTip();
-    if (open) show();
-  });
-  button.addEventListener('focus', () => {
-    if (button.matches(':focus-visible')) { closeInfoTip(); show(); }
-  });
-  button.addEventListener('blur', close);
-  button.addEventListener('keydown', event => { if (event.key === 'Escape') { close(); event.stopPropagation(); } });
-  wrapper.append(button, tip); return wrapper;
-}
-infoTip.id = 0;
 function difficulty(value) {
   if (value === null || value === undefined || value === '') return element('span', '—');
   return element('span', formatValue(value), `difficulty tone-${difficultyTone(value)}`);
@@ -82,6 +51,7 @@ function metricCards(row, options) {
     cards.append(item);
   }
   for (const [key, label] of [['distance', '首公里距离'], ['price', t.firstPrice], ['grade', '难度级'], ['manual', t.manualDifficulty]]) {
+    if (key === 'manual' && (row.route_difficulty_manual == null || row.route_difficulty_manual === '')) continue;
     const item = element('div', undefined, 'pc-metric'), value = element('dd');
     if (key === 'distance') value.textContent = Number.isFinite(row.first_mile_distance) ? `${formatNumber(row.first_mile_distance, 2, 2)} mi` : '—';
     if (key === 'grade') value.textContent = difficultyLevel(row.route_difficulty) || '—';
@@ -98,14 +68,6 @@ function metricCards(row, options) {
   return { cards, trends };
 }
 export const ZIP_DETAIL_STALE_DAYS = 30;
-const pacificDate = value => {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
-  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${fields.year}-${fields.month}-${fields.day}`;
-};
 export function zipDetailAgeDays(fetchedAt, today) {
   const day = pacificDate(fetchedAt);
   if (!day || typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return null;
@@ -285,7 +247,7 @@ function renderHistory(target, data, days, end) {
     const stats = summarizeMetric(points, key), card = element('section', undefined, 'rh-card');
     const heading = element('div', undefined, 'rh-heading'), sparse = sparseHistoryDayCount(points, key, days, end);
     heading.append(element('h3', label));
-    if (key === 'pickup_volume') heading.append(infoTip());
+    if (key === 'pickup_volume') heading.append(infoTip(pickupExplanation, '说明：领件量（DMS）'));
     if (sparse !== null) heading.append(element('span', `仅 ${sparse} 天有数据`, 'rh-sparse'));
     card.append(heading, element('p', formatNumber(stats.current, digits), 'rh-current'),
       element('p', `${shortDay(stats.current_day)} 的数据`, 'rh-date'));
@@ -359,7 +321,7 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       const button = element('button', label); button.type = 'button'; controls.append(button);
       button.addEventListener('click', () => selectMetric(index)); return button;
     });
-    const info = infoTip();
+    const info = infoTip(pickupExplanation, '说明：领件量（DMS）');
     trendHeading.replaceChildren(trendHeading.children[0], controls, info);
     function selectMetric(index) {
       hideChartTips();

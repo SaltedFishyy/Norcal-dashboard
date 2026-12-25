@@ -38,6 +38,7 @@ export const profileText = {
   empty: '该站点还没有数据，请联系管理员更新。',
   emptyTechnical: 'npm run dms:scrape',
   noMatchingRoutes: '没有匹配的线路',
+  noSearchMatches: '没有找到匹配的线路、DSP 或 ZIP',
   loadError: () => '无法加载线路画像，请稍后重试。',
   volume: '总单量', pph: 'PPH', firstMile: '首公里距离 (mi)',
   manualDifficulty: '人工难度',

@@ -89,9 +89,9 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
         element('route-items').append(heading);
       }
       if (groups && previous !== route.station) { element('route-items').append(text('h3', route.station)); previous = route.station; }
-      const button = text('button', ''); button.type = 'button'; button.className = 'map-route';
+      const button = text('button', ''); button.type = 'button'; button.className = colorMode === 'price' ? 'map-route map-route--price' : 'map-route';
       button.setAttribute('aria-pressed', String(selection.route !== null && selection.route.route_id === route.route_id));
-      const swatch = text('span', '', 'map-swatch'); swatch.style.backgroundColor = modeColor(route, colorMode, routeColors, groupColors);
+      const swatch = text('span', '', colorMode === 'price' ? 'map-swatch map-swatch--price' : 'map-swatch'); swatch.style.backgroundColor = modeColor(route, colorMode, routeColors, groupColors);
       const hasStationPrefix = route.station != null && route.route_name != null && String(route.route_name).startsWith(String(route.station));
       const name = query && !focusStation && !groups && !(colorMode === 'dsp' && hasStationPrefix)
         ? route.station + ' · ' + route.route_name : route.route_name;
@@ -105,8 +105,9 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
       decorateVolume(volumeValue, routeVolume(route), route.total_volume_source, route.total_volume_report_date);
       metrics.append(volumeValue, text('small', t.pieceUnit));
       const level = difficultyLevel(route.route_difficulty);
-      const badge = text('span', level || '—', `map-route-difficulty ${gradeClass(level)}`);
-      button.setAttribute('aria-label', name + ', DSP ' + owner + ', ' + route.zip_count + ' ZIP, ' + t.pph + ' ' + pph + ', ' + t.routePickupVolume + ' ' + volume + ' ' + t.pieceUnit + ', ' + t.routeDifficulty + ' ' + (level || '—'));
+      const price = formatPriceRange(route.current_first_0_1lb_price_min, route.current_first_0_1lb_price_max).replace('–$', '–');
+      const badge = colorMode === 'price' ? text('span', price, 'map-route-price') : text('span', level || '—', `map-route-difficulty ${gradeClass(level)}`);
+      button.setAttribute('aria-label', name + ', DSP ' + owner + ', ' + route.zip_count + ' ZIP, ' + t.pph + ' ' + pph + ', ' + t.routePickupVolume + ' ' + volume + ' ' + t.pieceUnit + ', ' + (colorMode === 'price' ? t.firstPrice + ' ' + price : t.routeDifficulty + ' ' + (level || '—')));
       button.append(swatch, info, metrics, badge);
       button.addEventListener('click', () => onRoute(route.route_id)); element('route-items').append(button);
     }

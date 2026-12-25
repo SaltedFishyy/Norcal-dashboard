@@ -782,7 +782,7 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   assert.deepEqual(legend.children.slice(1).map(row => row.children[1].textContent), ['S 极难', 'A 难', 'B 中', 'C 易', 'D 极易', '无数据']);
   assert.deepEqual(legend.children.slice(1).map(row => row.children[0].style.backgroundColor), ['S', 'A', 'B', 'C', 'D', null].map(difficultyColor));
   assert.equal(groups[0].layers[0].styles.at(-1).fillColor, difficultyColor('B'));
-  assert.equal(groups[0].layers[0].tooltip.children.length, 5);
+  assert.equal(groups[0].layers[0].tooltip.children.length, 7);
   assert.deepEqual(e['map-routes'].children.map(row => row.children[3].textContent), ['B', 'D']);
   assert.deepEqual(e['map-routes'].children.map(row => row.children[0].style.backgroundColor), [difficultyColor('B'), difficultyColor('D')]);
   assert.equal(map.fits.length, fits); assert.equal(requests.length, calls); assert.equal(groups.length, count);
@@ -791,7 +791,7 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   assert.equal(legend.children[0].textContent, '颜色：Mock-A 的 ZIP 难度');
   assert.equal(groups[0].layers[0].styles.at(-1).fillColor, difficultyColor('A'));
   assert.equal(groups[0].layers[1].styles.at(-1).fillColor, difficultyColor(null));
-  assert.equal(groups[0].layers[1].tooltip.children.length, 5);
+  assert.equal(groups[0].layers[1].tooltip.children.length, 7);
   assert.match(allText(e['map-summary']), /已有 1 个 ZIP/); // Cache row count, not profile ZIP count.
   assert.match(allText(e['map-selection']), /ZIP 难度 A级 难/);
   const highlight = groups.filter(group => !group.options.pane).at(-1).layers[0];
@@ -799,7 +799,7 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   mode.children[0].listeners.click();
   assert.equal(legend.hidden, true);
   assert.equal(highlight.styles.at(-1).fillColor, polygonStyle({route_id: 1}, selectRoute(1)).fillColor);
-  assert.equal(highlight.tooltip.children.length, 5);
+  assert.equal(highlight.tooltip.children.length, 7);
   mode.children[3].listeners.click();
   assert.equal(allText(e['map-selection']), selected); assert.equal(map.fits.length, selectedFits);
   assert.equal(requests.length, calls); assert.equal(groups.length, selectedGroups);
@@ -821,7 +821,7 @@ test('RM5 missing, null, absent ZIP and invalid-cache messages do not inherit ro
   assert.match(allText(e['map-summary']), /暂无 ZIP 难度数据/);
   assert.doesNotMatch(allText(e['map-summary']), /npm run/);
   assert.ok(groups[0].layers.every(layer => layer.styles.at(-1).fillColor === '#9ca3af'));
-  assert.equal(groups[0].layers[0].tooltip.children.length, 5);
+  assert.equal(groups[0].layers[0].tooltip.children.length, 7);
   const { details } = await import('./route-map-fixtures.js');
   const cache = details(); cache.routes['1'].zips[0].postal_code_difficulty = null;
   const updated = buildRouteMap({ profiles: profiles(), boundaries: boundaries(), station: 'MOCKA', details: cache });
@@ -829,7 +829,7 @@ test('RM5 missing, null, absent ZIP and invalid-cache messages do not inherit ro
   assert.doesNotMatch(e['map-message'].textContent, /文件无效/);
   const current = groups.at(-1).layers;
   current[0].listeners.click({});
-  assert.equal(current[0].tooltip.children.length, 5);
+  assert.equal(current[0].tooltip.children.length, 7);
   assert.equal(e['map-selection'].children[1].children[3].children[1].textContent, '—');
   current[1].listeners.click({});
   assert.equal(e['map-selection'].children[1].children[3].children[1].textContent, '—');
@@ -970,7 +970,8 @@ test('RM6 compact ZIP fields, badges, safe four-row tooltips and shared clear bu
   for (const mode of [0, 1, 2, 3]) {
     controls[1].children[mode].listeners.click();
     const tooltip = groups[0].layers[0].tooltip;
-    assert.deepEqual(tooltip.children.map(row => row.children.map(n => n.textContent)), [['ZIP', '00002'], ['线路', 'Mock-A'], ['DSP', '<Mock DSP>'], ['总单量', '1,234 件'], ['首票价格', '—']]);
+    const difficulty = ['ZIP 难度', 'A级 难'];
+    assert.deepEqual(tooltip.children.map(row => row.children.map(n => n.textContent)), [['ZIP', '00002'], ...(mode === 3 ? [difficulty] : []), ['线路', 'Mock-A'], ['DSP', '<Mock DSP>'], ['总单量', '1,234 件'], ['线路 PPH', '—'], ...(mode === 3 ? [] : [difficulty]), ['首票价格', '—']]);
   }
   groups[0].layers[0].listeners.click({});
   assert.equal(e['map-clear'].parentNode, e['map-zip-heading']);
@@ -2162,6 +2163,45 @@ test('ML-T2 rows show metrics, missing values and contrasting difficulty badges 
   }
 });
 
+test('UX4-T2 price list displays single, range and missing prices and restores badges', async () => {
+  const { createMapPanel } = await import('../../web/map-panel.js');
+  const { doc, elements: e } = await fixture();
+  const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
+  const data = payload();
+  data.routes = [[1.85, 1.85], [1.75, 1.95], [null, null]].map(([min, max], i) => ({
+    ...data.routes[0], route_id: i + 1, route_name: `SFO01-00${i + 1}`, route_difficulty: 'B级 中',
+    current_first_0_1lb_price_min: min, current_first_0_1lb_price_max: max,
+  }));
+  panel.render(data, { focusStation: data.routes[0].station });
+  panel.setColorMode('price');
+  const rows = e['map-routes'].children.filter(node => node.tagName === 'button');
+  assert.deepEqual(rows.map(row => row.children[3].textContent), ['$1.85', '$1.75–1.95', '—']);
+  for (const row of rows) {
+    assert.equal(row.children[3].className, 'map-route-price');
+    assert.ok(row.attributes['aria-label'].includes(`首票价格 ${row.children[3].textContent}`));
+  }
+  panel.setColorMode('route');
+  assert.deepEqual(e['map-routes'].children.filter(node => node.tagName === 'button').map(row => row.children[3].textContent), ['B', 'B', 'B']);
+});
+
+test('UX4-T2 tooltip order and difficulty follow the selected polygon', () => {
+  const doc = { createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }) };
+  const properties = { route_id: 1, postal_code: '94005', route_name: 'Route', dsp_name: 'DSP', pickup_volume_daily: 12,
+    route_difficulty: 'B级 中', zip_difficulty: 'A级 难', zip_detail_status: 'available', current_first_0_1lb_price: 1.85 };
+  for (const selected of [false, true]) for (const mode of ['route', 'difficulty', 'price']) {
+    const selection = { route: selected ? { route_id: 1 } : null, zip: null };
+    const rows = zipDetails(doc, properties, selection, mode, { pph: 12.5 }).children.map(row => row.children.map(node => node.textContent));
+    const difficulty = [selected ? 'ZIP 难度' : '线路难度', selected ? 'A级 难' : 'B级 中'];
+    const price = ['首票价格', '$1.85'];
+    assert.deepEqual(rows, [['ZIP', '94005'], ...(mode === 'difficulty' ? [difficulty] : mode === 'price' ? [price] : []),
+      ['线路', 'Route'], ['DSP', 'DSP'], ['总单量', '12 件'], ['线路 PPH', '12.50'],
+      ...(mode === 'difficulty' ? [] : [difficulty]), ...(mode === 'price' ? [] : [price])]);
+  }
+  const missing = zipDetails(doc, { ...properties, zip_detail_status: 'missing' }, { route: { route_id: 1 } }, 'difficulty').children;
+  assert.deepEqual(missing[1].children.map(node => node.textContent), ['ZIP 难度', '—']);
+  assert.deepEqual(missing[5].children.map(node => node.textContent), ['线路 PPH', '—']);
+});
+
 
 test('ML-T3 coverage toggle, Escape, warning dot and detail visibility preserve selection', async () => {
   const { page, doc, elements: e, replies, reply, groups } = await fixture();
@@ -2241,7 +2281,7 @@ test('ML-T4 ZIP daily pickup formats integers, zero and missing values', () => {
   const doc = { createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }) };
   for (const [value, expected] of [[1234.4, '1,234'], [0, '0'], [null, null], [undefined, null], [NaN, null]]) {
     const rows = zipDetails(doc, { pickup_volume_daily: value }).children;
-    assert.equal(rows.length, 5);
+    assert.equal(rows.length, 7);
     assert.equal(rows[3].children[1].textContent, expected === null ? '\u2014' : expected + ' \u4ef6');
   }
 });
@@ -2618,7 +2658,7 @@ test('MVR-T14 superseded startup still schedules basemaps once', async t => {
   t.mock.timers.tick(4000);
   assert.equal(f.baselayers.length, basemaps.length);
 });
-test('MPC price legend shows occupied bins, missing prices and empty districts', async () => {
+test('MPC price legend shows fixed bins, missing prices and empty districts', async () => {
   const { assignAllColors } = await import('../../web/map-state.js');
   const { view, data, elements } = await labelFixture();
   const features = data.features.features;
@@ -2630,10 +2670,11 @@ test('MPC price legend shows occupied bins, missing prices and empty districts',
   assert.ok(legend.className.split(' ').includes('map-legend--price'));
   assert.ok(legend.className.split(' ').includes('leaflet-control'));
   assert.equal(legend.children[0].textContent, '按价格（首票 0–1 lb）');
-  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), ['$1.00', '$2.00']);
+  const labels = ['< $1.70', '$1.70–1.84', '$1.85–1.99', '$2.00–2.14', '≥ $2.15'];
+  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), labels);
   features[1].properties.current_first_0_1lb_price = null;
   view.render(data, assignAllColors(features));
-  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), ['$1.00', '无报价']);
+  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), [...labels, '无报价']);
   features[0].properties.current_first_0_1lb_price = null;
   view.render(data, assignAllColors(features));
   assert.equal(legend.children[1].textContent, '该片区暂无报价');

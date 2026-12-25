@@ -173,10 +173,19 @@ export function createDataStatus({ document: doc = globalThis.document, fetch: r
       if (!data.runs.length) node('p', data.source === 'json' ? '暂无记录（当前为 JSON 后备模式）' : '暂无记录', history.content);
       for (const run of data.runs) {
         const item = node('section', undefined, history.content); item.className = 'data-run';
-        node('p', `状态：${runStates[run.status] || run.status} · 来源：${triggers[run.trigger] || run.trigger} · 范围：${scopeName(run.scope)}`, item);
-        node('span', '开始：', item); time(run.started_at, item); node('span', ' · 结束：', item); time(run.finished_at, item);
-        node('p', `Station 完成 / 跳过 / 停止：${run.counts?.completed ?? 0} / ${run.counts?.skipped ?? 0} / ${run.counts?.stopped ?? 0} · 请求数：${run.prod_api_requests ?? '—'}`, item);
-        node('p', `最后错误：${run.stop_reason || '—'}`, item);
+        const heading = node('p', undefined, item); heading.className = 'data-run-heading';
+        const chip = node('span', runStates[run.status] || run.status, heading);
+        chip.className = `data-run-chip data-run-chip-${['completed', 'running', 'stopped', 'abandoned'].includes(run.status) ? run.status : 'neutral'}`;
+        const scope = node('span', scopeName(run.scope), heading); scope.className = 'data-run-scope';
+        node('span', triggers[run.trigger] || run.trigger, heading);
+        const dates = node('p', undefined, item); dates.className = 'data-run-muted';
+        node('span', '开始：', dates); time(run.started_at, dates); node('span', ' · 结束：', dates); time(run.finished_at, dates);
+        const counts = node('p', `站点：完成 ${run.counts?.completed ?? 0} · 跳过 ${run.counts?.skipped ?? 0} · 停止 ${run.counts?.stopped ?? 0} · 请求数 ${run.prod_api_requests ?? '—'}`, item);
+        counts.className = 'data-run-muted';
+        if (run.stop_reason) {
+          const reason = node('p', `错误：${stopReasonName(run.stop_reason)}`, item);
+          reason.className = 'data-run-error'; reason.title = run.stop_reason;
+        }
       }
     } catch { history.content.replaceChildren(); node('p', '更新记录获取失败', history.content); }
   });

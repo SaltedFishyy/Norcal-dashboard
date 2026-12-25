@@ -102,7 +102,7 @@ test('AR-T3 readonly failure messages prioritize schedule, login and running wit
   h.data.freshness.run = { running: false, last: { status: 'completed' }, auto_refresh: { day: '2026-11-11', failed: [], completed_count: 1, district_count: 1 } };
   await h.page.loadFreshness(); assert.doesNotMatch(h.root.textContent, /自动更新|最近一次更新失败|DMS 登录已过期|正在更新数据/);
   h.data.runs = [{ status: 'completed', trigger: 'schedule', scope: { type: 'district', district: 'mock' } }];
-  await h.click('更新记录'); assert.match(h.root.textContent, /来源：每日自动/);
+  await h.click('更新记录'); assert.match(h.root.textContent, /每日自动/);
   h.page.dispose();
 });
 function fresh(source = 'db') {
@@ -197,10 +197,30 @@ test('CD-T7 history maps all statuses, sources, scope, counts and JSON empty sta
     counts: { completed: 3, skipped: 2, stopped: 1 }, prod_api_requests: 42, stop_reason: 'capture:NeedsLoginError' }));
   const opener = await h.click('更新记录');
   const dialog = nodes(h.root).find(n => n.tag === 'dialog'); assert.equal(dialog.open, true);
-  for (const value of ['完成', '已停止', '进行中', '已放弃', '刷新按钮', '命令行', 'JSON 导入', '全部', '合成片区', 'unknown', '3 / 2 / 1', '42', 'capture:NeedsLoginError']) assert.ok(dialog.textContent.includes(value), value);
+  for (const value of ['完成', '已停止', '进行中', '已放弃', '刷新按钮', '命令行', 'JSON 导入', '全部', '合成片区', 'unknown', '站点：完成 3 · 跳过 2 · 停止 1 · 请求数 42', '错误：登录过期']) assert.ok(dialog.textContent.includes(value), value);
+  assert.ok(nodes(dialog).some(n => n.title === 'capture:NeedsLoginError'));
   dialog.close(); assert.equal(opener.focused, true);
   const j = fixture({ source: 'json' }); await j.page.start(); await j.click('更新记录'); assert.match(j.root.textContent, /暂无记录（当前为 JSON 后备模式）/);
   h.page.dispose(); j.page.dispose();
+});
+
+test('UX4-T4 history shows status chips and only renders errors when present', async () => {
+  const h = fixture(); await h.page.start();
+  h.data.runs = ['completed', 'stopped', 'running', 'unexpected'].map(status => ({ status, trigger: 'ui',
+    started_at: iso, finished_at: iso, scope: { type: 'all' }, counts: {},
+    stop_reason: status === 'stopped' ? 'capture:SelectorError' : null }));
+  await h.click('更新记录');
+  const items = nodes(h.root).filter(n => n.className === 'data-run');
+  assert.equal(items.length, 4);
+  for (const [i, status, label] of [[0, 'completed', '完成'], [1, 'stopped', '已停止'], [2, 'running', '进行中'], [3, 'neutral', 'unexpected']]) {
+    assert.equal(items[i].children[0].children[0].className, `data-run-chip data-run-chip-${status}`);
+    assert.equal(items[i].children[0].children[0].textContent, label);
+    assert.equal(nodes(items[i]).filter(n => n.tag === 'time' && n.title === iso).length, 2);
+    assert.equal(nodes(items[i]).filter(n => n.className === 'data-run-error').length, i === 1 ? 1 : 0);
+  }
+  const reason = nodes(items[1]).find(n => n.className === 'data-run-error');
+  assert.equal(reason.textContent, '错误：页面结构异常'); assert.equal(reason.title, 'capture:SelectorError');
+  h.page.dispose();
 });
 
 test('CD-T7 refresh scope, confirmation and POST contract; progress polling completes and offers reload', async () => {

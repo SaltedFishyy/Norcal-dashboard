@@ -90,3 +90,10 @@ import './zip-volume.test.js';
 import './zip-volume-job.test.js';
 import './zip-volume-index.test.js';
 import './zip-volume-web.test.js';
+
+import './station-overview.test.js';
+import './profile-all-stations.test.js';
+import './format-cache.test.js';
+import './price-scale.test.js';
+import './map-mobile-coverage-width.test.js';
+import './station-overview-comparison.test.js';

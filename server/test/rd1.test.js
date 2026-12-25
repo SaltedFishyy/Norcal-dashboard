@@ -1082,11 +1082,10 @@ test('PL heading, five metrics and footer retain profile values and detail ZIP c
     assert.equal(e['detail-title'].textContent, row.route_name);
     assert.equal(e['detail-summary'].textContent, 'Mock DSP　Route ID 900101　' + count + ' 个 ZIP　11/08 的数据');
     const info = metricValues(e);
-    assert.deepEqual(Object.keys(info), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级', '人工难度']);
+    assert.deepEqual(Object.keys(info), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级']);
     assert.equal(info['总单量'].textContent, '12,345'); assert.equal(info.PPH.textContent, '30.00');
     assert.equal(info['首公里距离'].textContent, '3.90 mi'); assert.equal(info['首票价格'].textContent, '—'); assert.equal(info['难度级'].textContent, 'A');
     assert.deepEqual(e['detail-content'].children[0].children.slice(0, 2).map(item => item.children[2].className), ['rh-trend', 'rh-trend']);
-    assert.equal(info['人工难度'].children[0].textContent, '—');
     const footer = e['detail-content'].children[1].children[1].children[2];
     assert.equal(footer.children[0].title, time); assert.equal(footer.children[1].title, detailTime);
     assert.equal(footer.children[0].textContent, '线路数据更新时间：' + formatUpdated(time));
@@ -1118,12 +1117,11 @@ test('RD1 route list automatically renders persistent detail and safely renders 
   assert.deepEqual(requests, ['/api/districts', '/api/route-profiles?station=MOCKA', '/api/route-history?route_id=900101&days=30', '/api/route-details?route_id=900101']);
   const nodes = descendants(elements['detail-content']);
   const values = metricValues(elements);
-  assert.deepEqual(Object.keys(values), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级', '人工难度']);
+  assert.deepEqual(Object.keys(values), ['总单量', 'PPH', '首公里距离', '首票价格', '难度级']);
   assert.equal(elements['detail-title'].textContent, 'MOCK-001');
   assert.ok(elements['detail-summary'].textContent.includes(malicious));
   assert.equal(values['总单量'].textContent, '12,345'); assert.equal(values.PPH.textContent, '30.00');
   assert.equal(values['首公里距离'].textContent, '3.90 mi');
-  assert.equal(values['人工难度'].children[0].textContent, '—');
   assert.deepEqual(nodes.filter(node => node.tag === 'th').map(node => node.textContent),
     ['ZIP', '总单量', '占比', '熟手 PPH', 'ZIP 难度']);
   assert.equal(nodes.filter((node) => node.tag === 'th').length, 5);

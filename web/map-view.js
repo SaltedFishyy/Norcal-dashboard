@@ -4,8 +4,8 @@ import { palette } from './route-colors.js';
 import { difficultyColor } from './difficulty.js';
 import { PRICE_COLORS, priceCents, priceLegend } from './price-scale.js';
 import { formatPrice, formatNumber, zipVolume, decorateVolume } from './format.js';
-import { modeColor, dspColorKey, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, snapFillScale, scaleFill } from './map-state.js';
-import { mapText as t } from './map-text.js';
+import { modeColor, dspColorKey, polygonDifficulty, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, snapFillScale, scaleFill } from './map-state.js';
+import { routeDifficultyText, mapText as t } from './map-text.js';
 
 export const MAP_RENDER = Object.freeze({
   svgPadding: 1,
@@ -25,13 +25,19 @@ export const ZIP_LABEL = Object.freeze({ minZoom: 10, characterWidth: 7.5, heigh
 
 const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
-export function zipDetails(doc, properties, selection = clearSelection(), colorMode = 'route', detail, color) {
+export function zipDetails(doc, properties, selection = clearSelection(), colorMode = 'route', route, color) {
   const node = doc.createElement('dl');
-  const swatch = doc.createElement('span'); swatch.className = 'map-swatch map-tooltip-swatch';
+  const swatch = doc.createElement('span'); swatch.className = `map-swatch map-tooltip-swatch${colorMode === 'price' ? ' map-swatch--price' : ''}`;
   swatch.style.backgroundColor = color ?? modeColor(properties, colorMode, undefined, undefined, selection);
   swatch.setAttribute('aria-hidden', 'true');
   const pickup = formatNumber(zipVolume(properties), 0);
-  for (const [label, value] of [[t.zipLabel, properties.postal_code], [t.route, properties.route_name], [t.dsp, properties.dsp_name], [t.pickupDaily, pickup === '—' ? pickup : `${pickup} ${t.pieceUnit}`], [t.firstPrice, formatPrice(properties.current_first_0_1lb_price)]]) {
+  const difficulty = polygonDifficulty(properties, selection);
+  const difficultyRow = [difficulty.selected ? t.zipDifficulty : t.routeDifficulty, routeDifficultyText(difficulty.value)];
+  const priceRow = [t.firstPrice, formatPrice(properties.current_first_0_1lb_price)];
+  const rows = [[t.zipLabel, properties.postal_code], ...(colorMode === 'difficulty' ? [difficultyRow] : colorMode === 'price' ? [priceRow] : []),
+    [t.route, properties.route_name], [t.dsp, properties.dsp_name], [t.pickupDaily, pickup === '—' ? pickup : `${pickup} ${t.pieceUnit}`],
+    [t.routePph, formatNumber(route?.pph, 2, 2)], ...(colorMode === 'difficulty' ? [] : [difficultyRow]), ...(colorMode === 'price' ? [] : [priceRow])];
+  for (const [label, value] of rows) {
     const entry = doc.createElement('div'), dt = doc.createElement('dt'), dd = doc.createElement('dd');
     dt.textContent = label; dd.textContent = value ?? '—';
     if (!node.children.length) dt.append(swatch);
@@ -518,7 +524,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     routeColors = colors; groupColors = groups;
     clear();
     focusStation = focus; fitButton.setAttribute('aria-label', focus ? t.fit : '定位片区'); fitButton.title = focus ? t.fit : '定位片区';
-    routeDetails = new Map(data.routes.map(route => [route.route_id, route.zip_detail]));
+    routeDetails = new Map(data.routes.map(route => [route.route_id, route]));
     polygons = L.geoJSON(data.features, {
       renderer,
       style: feature => scaleFill(polygonStyle(feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors), fillPercent / 100),

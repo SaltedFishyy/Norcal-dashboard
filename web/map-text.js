@@ -20,7 +20,7 @@ export const mapText = {
   dspRouteGroup: (key, count) => `${key} · ${count} 条线路`,
   byRoute: '按线路', byDifficulty: '按难易度', byPrice: '按价格', colorMode: '地图颜色模式',
   legendPrice: '按价格（首票 0–1 lb）', legendNoPrice: '无报价', legendPriceEmpty: '该片区暂无报价',
-  routeDifficulty: '线路难度', zipDifficulty: 'ZIP 难度',
+  routePph: '线路 PPH', routeDifficulty: '线路难度', zipDifficulty: 'ZIP 难度',
   legendRoute: '颜色：线路难度', legendZip: name => `颜色：${name} 的 ZIP 难度`,
   legendRouteCount: count => `${count} 条线路 · 颜色对应左侧列表`,
   legendRouteStates: ['选中', '当前范围', '其他'],

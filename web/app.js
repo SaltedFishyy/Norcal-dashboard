@@ -2,6 +2,7 @@ import { readViewDate, withViewDate, withSelection, apiUrl, dateOptions, formatV
 import { difficultyLevel, gradeClass } from './difficulty.js';
 import { formatValue, formatNumber, formatUpdated, pageState, profileText, sortRows, dspOptions, routeVolume, decorateVolume, renderVolumeNote, appendTechnical, PRODUCT_NAME } from './format.js';
 import { openRouteDetail, clearRouteDetail } from './route-detail.js';
+import { summarizeRows, renderStationOverview, updateStationComparison, createOverviewComparison } from './station-overview.js';
 import { mergeProfiles, rowKey, profileGroups, stationUpdateTitle } from './profile-all-stations.js';
 import { chooseSelection, readSelection, saveSelection, populateDistricts, populateStations } from './station-preference.js';
 
@@ -66,8 +67,9 @@ async function loadDays() {
   }
 }
 async function changeDate(date) {
+  overviewComparison.reset();
   setViewDate(date); invalidateZip(); localFilter = ''; if (zipInput) zipInput.value = '';
-  clearRouteDetail();
+  selectedRoute = null; overviewData = undefined; clearRouteDetail();
   renderDateOptions();
   return load();
 }
@@ -78,6 +80,13 @@ let dsp = null;
 let districts = [], selected = {}, stationsLoaded = false, sequence = 0, allStations = false;
 let renderedData, pendingLoad, renderedRows = new Map(), zipSequence = 0;
 let selectedRoute = null, localFilter = '', highlightedRoute = null;
+let overviewData, overviewDsp, overviewView;
+const overviewComparison = createOverviewComparison(async (station, day) => {
+  const response = await fetch(apiUrl('/api/route-profiles', { station }, day), { cache: 'no-store' });
+  const data = await response.json();
+  if (response.status !== 200 || !Array.isArray(data?.rows)) throw Error('unavailable');
+  return data;
+});
 let detailZip = null, detailNeedsRefresh = false, initialLinkPending = true;
 const zipForm = document.getElementById('profile-zip-form');
 const zipInput = document.getElementById('profile-zip');
@@ -101,6 +110,9 @@ function node(tag, text, className) {
 function syncSelection() {
   for (const [id, { button }] of renderedRows) button.setAttribute('aria-pressed', String(id === selectedRoute));
 }
+function filterDspRows(data) {
+  return data.rows.filter(row => dsp === null || (typeof row.dsp_name === 'string' && row.dsp_name.trim() === dsp));
+}
 function syncProfileScrollbar() {
   document.querySelector?.('.profile-list-columns')?.style.setProperty?.('--profile-scrollbar', `${rows.offsetWidth - rows.clientWidth}px`);
 }
@@ -117,7 +129,9 @@ function selectRoute(id, options = {}) {
     else if (rowRect.bottom > listRect.bottom) rows.scrollTop += rowRect.bottom - listRect.bottom;
   } else target.button.scrollIntoView({ block: 'nearest' });
   if (changed || detailNeedsRefresh || options.highlightZip) {
+    overviewData = undefined;
     detailNeedsRefresh = false; detailZip = options.highlightZip || null;
+    const back = document.getElementById('detail-back'); if (back) back.hidden = false;
     return openRouteDetail(target.row, target.button, renderedData.fetched_at, { date: viewDate, district: selected.district, ...options });
   }
 }
@@ -149,7 +163,8 @@ function render(result, data) {
   updated.removeAttribute('title');
   total.textContent = '—';
   if (result.state !== 'success') {
-    selectedRoute = null; highlightedRoute = null;
+    selectedRoute = null; highlightedRoute = null; overviewData = undefined;
+    const back = document.getElementById('detail-back'); if (back) back.hidden = true;
     clearRouteDetail(viewDate && data?.empty === true ? '该日无数据' : result.message);
     if (emptyDate) showEmptyDate();
     if (!(result.state === 'empty' && data?.rows) && !(data?.all && data?.rows)) return;
@@ -171,7 +186,7 @@ function render(result, data) {
     }
     dspSelect.value = dsp || ''; dspSelect.disabled = false;
   }
-  const dspRows = data.rows.filter(row => dsp === null || (typeof row.dsp_name === 'string' && row.dsp_name.trim() === dsp));
+  const dspRows = filterDspRows(data);
   const visibleRows = dspRows.filter(row => !localFilter || String(row.route_name || '').toLowerCase().includes(localFilter)
     || String(row.dsp_name || '').toLowerCase().includes(localFilter)
     || row.postal_codes?.some(zip => String(zip).startsWith(localFilter)));
@@ -225,10 +240,41 @@ function render(result, data) {
   rows.append(fragment);
   syncProfileScrollbar();
   renderVolumeNote(volumeNote, visibleRows, row => row.total_volume_source);
-  if (renderedRows.size) selectRoute(renderedRows.has(selectedRoute) ? selectedRoute : renderedRows.keys().next().value);
-  else if (!data.all || !groups.length) rows.append(node('p', profileText.noMatchingRoutes));
+  if (selectedRoute && renderedRows.has(selectedRoute)) selectRoute(selectedRoute);
+  else {
+    selectedRoute = null; syncSelection();
+    if (data.rows.length) showOverview(data, dspRows);
+    else if (data.all) clearRouteDetail(result.message);
+  }
+  if (!renderedRows.size && (!data.all || !groups.length)) rows.append(node('p', localFilter && dspRows.length ? profileText.noSearchMatches : profileText.noMatchingRoutes));
 
 }
+
+function showOverview(data, dspRows, focus = false) {
+  if (overviewData !== data || overviewDsp !== dsp) {
+    clearRouteDetail();
+    const district = districts.find(item => item.id === selected.district);
+    const title = `${data.all ? district?.name_zh : selected.station} 总览`;
+    const subtitle = [dsp, viewDate ? `${formatViewDate(viewDate)} 的数据` : null].filter(Boolean).join(' · ');
+    const overview = renderStationOverview({ title, subtitle, summary: summarizeRows(dspRows), fetchedAt: data.fetched_at });
+    const heading = document.getElementById('detail-title');
+    heading.textContent = overview.title; heading.setAttribute('tabindex', '-1');
+    document.getElementById('detail-summary').textContent = overview.subtitle;
+    document.getElementById('detail-content').replaceChildren(overview.content);
+    overviewData = data; overviewDsp = dsp; overviewView = overview;
+  }
+  updateStationComparison(overviewView, overviewComparison.comparison(data, dsp));
+  const selection = { district: selected.district, station: data.all ? null : selected.station, date: viewDate };
+  overviewComparison.load(selection, data, snapshotDays).then(() => {
+    if (overviewData === data && !selectedRoute) updateStationComparison(overviewView, overviewComparison.comparison(data, dsp));
+  });
+  const back = document.getElementById('detail-back'); if (back) back.hidden = true;
+  if (focus) document.getElementById('detail-title').focus();
+}
+document.getElementById('detail-back')?.addEventListener('click', () => {
+  selectedRoute = null; syncSelection(); invalidateZip(); clearZipHighlight();
+  if (renderedData) showOverview(renderedData, filterDspRows(renderedData), true);
+});
 
 function showEmptyDate() {
   const earlier = snapshotDays.filter(item => item.has_data && item.day < viewDate)
@@ -335,6 +381,7 @@ function populateProfileStations() {
   stationSelect.value = allStations ? '' : selected.station || '';
 }
 async function switchTo({ district, station }) {
+  overviewComparison.reset();
   const previousRow = allStations && station ? renderedRows.get(selectedRoute)?.row : null;
   localFilter = ''; if (zipInput) zipInput.value = '';
   allStations = station === '';
@@ -345,7 +392,7 @@ async function switchTo({ district, station }) {
   populateProfileStations();
   saveSelection(undefined, selected);
   if (globalThis.location && globalThis.history) history.replaceState(null, '', withSelection(location.href, { district: selected.district, station: allStations ? null : selected.station }));
-  clearRouteDetail();
+  selectedRoute = null; overviewData = undefined; clearRouteDetail();
   const loaded = await loadStation();
   if (loaded && previousRow?.station === station && selected.district === district && selected.station === station && !allStations) {
     await selectRoute(String(previousRow.route_id));
@@ -432,7 +479,7 @@ async function searchZip() {
   const current = ++zipSequence, zip = zipInput.value.trim();
   clearZipHighlight();
   zipButton.disabled = false;
-  if (!/^\d{5}$/.test(zip)) { zipFeedback('请输入 5 位 ZIP', true); return; }
+  if (!/^\d{5}$/.test(zip)) { zipFeedback(''); return; }
   zipButton.disabled = true; zipFeedback('查询中…');
   try {
     const response = await fetch(apiUrl('/api/route-map/zip', { postal_code: zip }, viewDate), { cache: 'no-store' });

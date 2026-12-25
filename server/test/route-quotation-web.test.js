@@ -151,9 +151,9 @@ test('PL metric price opens shared quotation dialog and date view labels current
   globalThis.fetch = async url => { urls.push(url); return reply(200, url.includes('route-history') ? { available: false } : url.includes('route-details') ? { zips: [] } : data()); };
   await openRouteDetail({ ...route, quoted_zip_count: 2, current_first_0_1lb_price_min: 1.75, current_first_0_1lb_price_max: 1.95 }, undefined, undefined, { date: '2026-11-08' });
   const cards = nodes['detail-content'].children[0];
-  // PC-H replaces the nested lists and divider with six metric items.
-  assert.equal(cards.tag, 'dl'); assert.equal(cards.children.length, 6);
-  assert.deepEqual(cards.children.map(item => item.className), ['pc-metric pc-metric-key', 'pc-metric pc-metric-key', 'pc-metric', 'pc-metric', 'pc-metric', 'pc-metric']);
+  // Empty manual difficulty leaves five metric items.
+  assert.equal(cards.tag, 'dl'); assert.equal(cards.children.length, 5);
+  assert.deepEqual(cards.children.map(item => item.className), ['pc-metric pc-metric-key', 'pc-metric pc-metric-key', 'pc-metric', 'pc-metric', 'pc-metric']);
   const price = cards.children[3], button = price.children[1].children[0];
   assert.equal(button.textContent, '$1.75–$1.95'); assert.equal(price.children[1].children[1].textContent, '当前报价');
   await button.listeners.click();

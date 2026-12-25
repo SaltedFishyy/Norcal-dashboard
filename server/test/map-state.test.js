@@ -542,7 +542,7 @@ test('MPC price mode uses ZIP price, route maximum and state opacity', async () 
   const features = [{ properties: p }, { properties: { ...p, current_first_0_1lb_price: 2 } }];
   const { groupColors } = assignAllColors(features);
   assert.equal(modeColor(p, 'price', null, groupColors), PRICE_RAMP[0]);
-  assert.equal(modeColor({ current_first_0_1lb_price: null, current_first_0_1lb_price_max: 2 }, 'price', null, groupColors), PRICE_RAMP.at(-1));
+  assert.equal(modeColor({ current_first_0_1lb_price: null, current_first_0_1lb_price_max: 2 }, 'price', null, groupColors), PRICE_RAMP[3]);
   assert.equal(modeColor({ ...p, current_first_0_1lb_price: null }, 'price', null, groupColors), PRICE_COLORS.none);
   assert.equal(modeColor(p, 'price'), PRICE_COLORS.none);
   for (const [selection, station, dsp] of [[clearSelection(), null, null], [selectRoute(1), null, null],
@@ -607,4 +607,13 @@ test('UX3 selected route siblings retain visibility without changing other state
   assert.equal(polygonStyle({ ...sibling, station: 'B' }, selected, 'route', 'A').fillOpacity, POLYGON_STYLE.outside.fillOpacity);
   assert.equal(polygonStyle(sibling, clearSelection(), 'route', 'A', 'Selected').fillOpacity, POLYGON_STYLE.dimmed.fillOpacity);
   assert.equal(polygonStyle(sibling, clearSelection(), 'route', 'A').fillOpacity, POLYGON_STYLE.focused.fillOpacity);
+});
+
+test('UX4 focused scale modes preserve their opacity and visible hover', () => {
+  const p = { route_id: 1, station: 'A', dsp_name: 'X' };
+  for (const mode of ['difficulty', 'price']) for (const [station, dsp] of [['A', null], [null, 'X']]) {
+    const style = polygonStyle(p, clearSelection(), mode, station, dsp);
+    assert.equal(style.fillOpacity, mode === 'price' ? .85 : .6);
+    assert.equal(hoverStyle(style).color, '#ffffff');
+  }
 });

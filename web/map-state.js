@@ -63,6 +63,12 @@ export function hoverStyle(baseStyle) {
     fillOpacity: Math.min(baseStyle.fillOpacity + c.hover.fillOpacityIncrease, c.selectedZip.fillOpacity) };
 }
 
+export function polygonDifficulty(properties, selection = clearSelection()) {
+  const selected = selection.route != null && selection.route.route_id === properties.route_id;
+  const value = selected ? properties.zip_detail_status === 'available' ? properties.zip_difficulty : null : properties.route_difficulty;
+  return { selected, value, level: difficultyLevel(value) };
+}
+
 export function polygonStyle(properties, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null, routeColors, groupColors) {
   const scaleMode = colorMode === 'difficulty' || colorMode === 'price';
   const active = selection.route !== null;
@@ -70,8 +76,7 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
   const faded = active ? !selected : (focusStation !== null && properties.station !== focusStation)
     || (dsp !== null && properties.dsp_name !== dsp);
   const zip = selected && selection.zip?.postal_code === properties.postal_code;
-  const level = selected ? properties.zip_detail_status === 'available' ? difficultyLevel(properties.zip_difficulty) : null
-    : difficultyLevel(properties.route_difficulty);
+  const { level } = polygonDifficulty(properties, selection);
   const outside = focusStation !== null && properties.station !== focusStation && !selected;
   const style = outside ? POLYGON_STYLE.outside : faded ? (active && selection.station != null && properties.station === selection.station ? POLYGON_STYLE.siblings : POLYGON_STYLE.dimmed) : zip ? POLYGON_STYLE.selectedZip
     : selected ? POLYGON_STYLE.selectedRoute
@@ -79,7 +84,7 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
   const vivid = vividRouteColor(modeColor(properties, colorMode, routeColors, groupColors, selection));
   const transform = style === POLYGON_STYLE.normal ? null : (style === POLYGON_STYLE.dimmed || style === POLYGON_STYLE.siblings || style === POLYGON_STYLE.outside) ? ROUTE_FILL.dimmed : ROUTE_FILL.target;
   return { fillColor: scaleMode ? (colorMode === 'difficulty' ? difficultyColor(level) : modeColor(properties, colorMode, routeColors, groupColors, selection)) : transform ? transformRouteColor(vivid, transform) : vivid,
-    fillOpacity: style === POLYGON_STYLE.normal && scaleMode ? (colorMode === 'price' ? style.priceFillOpacity : style.difficultyFillOpacity) : style.fillOpacity,
+    fillOpacity: colorMode === 'price' && (style === POLYGON_STYLE.normal || style === POLYGON_STYLE.focused) ? POLYGON_STYLE.normal.priceFillOpacity : colorMode === 'difficulty' && style === POLYGON_STYLE.normal ? style.difficultyFillOpacity : style.fillOpacity,
     color: style.color, weight: style.weight, opacity: style.opacity };
 }
 
@@ -382,9 +387,7 @@ export function modeColor(p, mode = 'route', routeColors, groupColors, selection
   if (mode === 'price') return priceColor(Object.hasOwn(p, 'postal_code')
     ? p.current_first_0_1lb_price : p.current_first_0_1lb_price_max, groupColors?.price);
   if (mode === 'difficulty') {
-    const selected = selection.route?.route_id === p.route_id;
-    return difficultyColor(difficultyLevel(selected
-      ? p.zip_detail_status === 'available' ? p.zip_difficulty : null : p.route_difficulty));
+    return difficultyColor(polygonDifficulty(p, selection).level);
   }
   if (mode === 'dsp' || mode === 'station') {
     const key = mode === 'dsp' ? dspColorKey(p.dsp_name) : p.station;

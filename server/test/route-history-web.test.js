@@ -1,7 +1,8 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openRouteDetail, clearRouteDetail, infoTipOffset, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
+import { infoTipOffset } from '../../web/info-tip.js';
+import { openRouteDetail, clearRouteDetail, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
 import { summarizeMetric, trendLabel, yDomain, overviewYDomain, overviewWindow } from '../../web/route-chart.js';
 import { isStaticPath } from '../src/api/static-files.js';
 
@@ -506,4 +507,20 @@ test('UX2 stale badge appears only on old ZIP detail timestamps', async t => {
     }
     if (!detail) assert.match(footer.children[1].textContent, /—/);
   }
+});
+
+test('UX4 manual difficulty metrics and trend separators', async t => {
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  for (const value of [undefined, null, '', 'B']) {
+    await openRouteDetail({ ...route, route_difficulty_manual: value }); await tick();
+    const metrics = all(h.nodes['detail-content']).find(n => n.className === 'pc-metrics');
+    assert.equal(metrics.children.length, value === 'B' ? 6 : 5);
+    if (value === 'B') assert.ok(metrics.textContent.includes('B'));
+  }
+  const check = root => {
+    const trend = all(root).find(n => n.className === 'rh-trend' && n.children.length);
+    assert.ok(trend); assert.ok(trend.children[0].textContent.endsWith('\u00b7'));
+    assert.equal(trend.children[1].tag, 'wbr'); assert.ok(!trend.children[2].textContent.trimStart().startsWith('\u00b7'));
+  };
+  check(h.nodes['detail-content']); await h.tabs()[1].onclick(); check(h.history());
 });

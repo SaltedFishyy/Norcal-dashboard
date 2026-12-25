@@ -233,7 +233,7 @@ export function trendLabel(stats, { days, prefix = '' }) {
 export function renderTrend(node, stats, options) {
   const label = trendLabel(stats, options), separator = label.indexOf(' · ');
   if (separator < 0) { node.textContent = label; return; }
-  node.replaceChildren(element('span', label.slice(0, separator)), element('wbr'), element('span', label.slice(separator)));
+  node.replaceChildren(element('span', label.slice(0, separator + 2)), element('wbr'), element('span', label.slice(separator + 2)));
 }
 export function trendTitle(stats, points, key, days, digits) {
   const count = points.filter(point => typeof point[key] === 'number' && Number.isFinite(point[key])).length;
