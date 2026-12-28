@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,6 +6,7 @@ import { infoTipOffset } from '../../web/info-tip.js';
 import { openRouteDetail, clearRouteDetail, zipDetailAgeDays, ZIP_DETAIL_STALE_DAYS } from '../../web/route-detail.js';
 import { summarizeMetric, trendLabel, yDomain, overviewYDomain, overviewWindow } from '../../web/route-chart.js';
 import { isStaticPath } from '../src/api/static-files.js';
+import { setLanguage } from '../../web/i18n.js';
 
 test('chart and DOM modules are static paths', () => {
   assert.equal(isStaticPath('/route-chart.js'), true);
@@ -36,8 +38,11 @@ class Element {
   constructor(tag = 'div') { this.tag = tag; this.children = []; this.attributes = {}; this.listeners = {}; this.style = {}; this.textContent = ''; }
   get textContent() { return this._textContent + this.children.map(child => child.textContent).join(''); }
   set textContent(value) { this._textContent = value; this.children = []; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this._textContent = ''; this.children = nodes; }
+  append(...nodes) { this.children.push(...nodes); for (const node of nodes) node.parentNode = this; }
+  replaceChildren(...nodes) { this._textContent = ''; this.children = nodes; for (const node of nodes) node.parentNode = this; }
+  replaceWith(node) { const i = this.parentNode.children.indexOf(this); this.parentNode.children[i] = node; node.parentNode = this.parentNode; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  scrollIntoView() { this.scrolled = true; }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(key, fn) { this.listeners[key] = fn; }
   showModal() { this.open = true; }
@@ -67,11 +72,100 @@ function harness(t) {
     removeEventListener: (type, fn) => listeners.get(type)?.delete(fn) };
   const calls = []; let history = () => reply({ available: false });
   globalThis.fetch = async url => { calls.push(url); return url.includes('route-details?') ? reply({ zips: [] }) : history(url); };
-  t.after(() => { clearRouteDetail(); globalThis.document = oldDocument; globalThis.fetch = oldFetch; globalThis.window = oldWindow; });
+  t.after(() => { clearRouteDetail(); setLanguage('zh'); globalThis.document = oldDocument; globalThis.fetch = oldFetch; globalThis.window = oldWindow; });
   return { nodes, calls, listeners, setHistory: fn => { history = fn; }, tabs: () => all(nodes['route-detail']).filter(n => n.attributes.role === 'tab'),
     history: () => all(nodes['route-detail']).find(n => n.id === 'detail-history') };
 }
 const route = { route_id: 900101, route_name: 'MOCK' };
+test('EN-T3b2 history repaints states without requests and preserves the period', async t => {
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  await openRouteDetail(route); await tick();
+  let count = h.calls.length; setLanguage('en'); assert.equal(h.calls.length, count);
+  await h.tabs()[1].onclick(); assert.equal(h.calls.length, count + 1);
+  await h.history().children[0].children[1].listeners.click();
+  const original = h.history().textContent; count = h.calls.length;
+  setLanguage('zh'); const chinese = h.history().textContent; setLanguage('en');
+  assert.equal(h.history().textContent, original); assert.doesNotMatch(original, /\p{Script=Han}/u);
+  assert.equal(h.calls.length, count); assert.equal(h.history().children[0].children[1].attributes['aria-pressed'], 'true');
+  setLanguage('zh'); assert.equal(h.history().textContent, chinese);
+  clearRouteDetail(); assert.equal(h.history().textContent, '');
+});
+test('EN-T3b2 history pending, error and unsupported states repaint', async t => {
+  const h = harness(t); let release;
+  h.setHistory(url => url.includes('days=7') ? new Promise(resolve => { release = resolve; }) : reply(fixture()));
+  await openRouteDetail(route); const pending = h.tabs()[1].onclick();
+  for (const finish of [() => release(reply({ available: false }))]) {
+    const before = h.history().textContent, count = h.calls.length; setLanguage('en');
+    assert.doesNotMatch(h.history().textContent, /\p{Script=Han}/u); assert.equal(h.calls.length, count);
+    setLanguage('zh'); assert.equal(h.history().textContent, before); finish(); await pending;
+  }
+  let before = h.history().textContent; setLanguage('en'); assert.doesNotMatch(h.history().textContent, /\p{Script=Han}/u); setLanguage('zh'); assert.equal(h.history().textContent, before);
+  h.setHistory(() => Promise.reject(new Error('offline'))); await h.history().children[0].children[0].listeners.click();
+  before = h.history().textContent; const count = h.calls.length; setLanguage('en'); assert.doesNotMatch(h.history().textContent, /\p{Script=Han}/u); assert.equal(h.calls.length, count); setLanguage('zh'); assert.equal(h.history().textContent, before);
+});
+test('EN-T3b1 repaints loaded overview without requests and preserves selection and ZIP', async t => {
+  const h = harness(t); h.setHistory(() => reply(fixture()));
+  globalThis.fetch = async url => { h.calls.push(url); return url.includes('route-details?') ? reply({ zips: [{ postal_code: '00123' }] }) : reply(fixture()); };
+  await openRouteDetail(route, undefined, undefined, { highlightZip: '00123' }); await tick();
+  const controls = () => all(h.nodes['detail-content']).find(n => n.className === 'pc-trend-controls');
+  controls().children[1].listeners.click();
+  const roots = () => [h.nodes['detail-title'], h.nodes['detail-summary'], h.nodes['detail-content'], ...h.tabs()];
+  const original = roots().map(n => n.textContent), count = h.calls.length;
+  setLanguage('en');
+  for (const node of roots()) assert.doesNotMatch(node.textContent, /\p{Script=Han}/u);
+  assert.equal(controls().children[1].attributes['aria-pressed'], 'true');
+  const highlighted = all(h.nodes['detail-content']).find(n => n.className === 'zip-target');
+  assert.ok(highlighted); assert.equal(highlighted.scrolled, undefined); assert.equal(h.calls.length, count);
+  setLanguage('zh'); assert.deepEqual(roots().map(n => n.textContent), original);
+});
+test('EN-T3b1 pending requests, 404, clear and consecutive routes', async t => {
+  const h = harness(t); let detail, history;
+  globalThis.fetch = url => new Promise(resolve => { if (url.includes('route-details?')) detail = resolve; else history = resolve; });
+  const pending = openRouteDetail(route); setLanguage('en');
+  detail(reply({ zips: [] })); history(reply(fixture())); await pending; await tick();
+  assert.doesNotMatch(h.nodes['detail-content'].textContent, /\p{Script=Han}/u);
+  globalThis.fetch = async url => url.includes('route-details?') ? { status: 404, json: async () => ({ error: 'route_detail_not_found' }) } : reply({ available: false });
+  await openRouteDetail(route); setLanguage('zh'); setLanguage('en');
+  assert.match(h.nodes['detail-content'].textContent, /No/);
+  clearRouteDetail(); const cleared = h.nodes['detail-content'].textContent; setLanguage('zh'); assert.equal(h.nodes['detail-content'].textContent, cleared);
+  let first; globalThis.fetch = url => url.includes('route-details?') && url.includes('900101') ? new Promise(resolve => { first = resolve; }) : Promise.resolve(url.includes('route-details?') ? reply({ zips: [] }) : reply({ available: false }));
+  const old = openRouteDetail(route); await openRouteDetail({ ...route, route_id: 900102, route_name: 'SECOND' });
+  first(reply({ zips: [] })); await old; setLanguage('en'); assert.equal(h.nodes['detail-title'].textContent, 'SECOND');
+});
+test('English route details and history render translated text and attributes', async t => {
+  const h = harness(t); setLanguage('en'); t.after(() => setLanguage('zh'));
+  const data = fixture(); data.changes[0].from = 'A级 难'; data.changes[0].to = 'B级 中';
+  h.setHistory(() => reply(data));
+  await openRouteDetail(route, undefined, undefined, { date: '2026-11-08' }); await tick();
+  await h.tabs()[1].onclick();
+  const nodes = [...all(h.nodes['route-detail']), ...all(h.nodes['detail-content']), ...all(h.nodes['detail-summary'])];
+  for (const node of nodes) for (const value of [node.textContent, node.title, node.attributes.title, node.attributes['aria-label']])
+    if (value) assert.doesNotMatch(value, /\p{Script=Han}/u);
+  assert.match(text(h.history()), /Difficulty A Hard → B Medium/);
+  assert.match(text(h.history()), /Pickup Volume \(DMS\)/);
+  const chart = all(h.history()).find(n => n.className === 'pl-chart-container');
+  chart.children[0].listeners.keydown({ key: 'ArrowRight', preventDefault() {} });
+  assert.doesNotMatch(text(chart.children[1]), /\p{Script=Han}/u);
+  assert.match(text(chart.children[1]), /pcs/);
+  assert.equal(trendLabel({ trend: 'insufficient' }, { days: 30 }), 'Not enough data');
+  assert.equal(trendLabel({ trend: 'flat' }, { days: 30 }), 'No change · vs 30-day average');
+});
+test('English detail handles outdated ZIPs, historical 404 and errors', async t => {
+  const h = harness(t); setLanguage('en'); t.after(() => setLanguage('zh'));
+  const assertEnglish = () => {
+    for (const node of [...all(h.nodes['detail-content']), ...all(h.nodes['detail-summary'])])
+      for (const value of [node.textContent, node.title, node.attributes['aria-label']])
+        if (value) assert.doesNotMatch(value, /\p{Script=Han}/u);
+  };
+  globalThis.fetch = async url => url.includes('route-history?') ? reply({ available: false }) : reply({ fetched_at: '2020-01-01T12:00:00Z', zips: [{ postal_code: '00123', postal_code_difficulty: 'A级 难' }] });
+  await openRouteDetail(route, undefined, undefined, { date: '2026-11-08' }); await tick();
+  assertEnglish(); assert.match(text(h.nodes['detail-content']), /Outdated/);
+  globalThis.fetch = async url => url.includes('route-history?') ? reply({ available: false }) : { status: 404, json: async () => ({ error: 'route_detail_not_found' }) };
+  await openRouteDetail(route, undefined, undefined, { date: '2026-11-08' }); await tick(); assertEnglish();
+  assert.match(text(h.nodes['detail-content']), /No details for this route/);
+  globalThis.fetch = async url => url.includes('route-history?') ? reply({ available: false }) : { status: 500, json: async () => ({ error: 'internal_error' }) };
+  await openRouteDetail(route); await tick(); assertEnglish();
+});
 test('DV selected overview date leaves the shared overview history window unchanged', async t => {
   const h = harness(t);
   await openRouteDetail(route, undefined, undefined, { date: '2026-11-08' });
@@ -435,7 +529,7 @@ test('UX3 axis labels and footer remain in place across metric switches', async 
   const labels = () => overview().filter(n => n.className === 'pl-chart-y-label');
   assert.deepEqual(labels().map(n => n.textContent), ['200', '150', '100', '50', '0']);
   const svg = overview().find(n => n.tag === 'svg');
-  assert.equal(all(svg).filter(n => n.attributes.stroke === '#1F2A3A').length, labels().length);
+  assert.equal(all(svg).filter(n => n.attributes.class === 'rh-grid-line').length, labels().length);
   assert.ok(labels().every(n => n.attributes['aria-hidden'] === 'true'));
   const controls = overview().find(n => n.className === 'pc-trend-controls');
   controls.children[1].listeners.click();

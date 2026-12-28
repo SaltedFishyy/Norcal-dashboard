@@ -6,6 +6,7 @@ import { formatUpdated } from '../../web/format.js';
 import { createStaticReader, isStaticPath } from '../src/api/static-files.js';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { setLanguage } from '../../web/i18n.js';
 
 // Synthetic DOM and API doubles: no runtime data, Worker or DMS access.
 class Element {
@@ -24,6 +25,37 @@ class Element {
 const nodes = root => [root, ...root.children.flatMap(nodes)];
 const find = (root, text) => nodes(root).find(n => n.tag === 'button' && n.textContent === text);
 const iso = '2026-10-08T12:00:00Z';
+test('EN-T5b switches open history and refresh without requests or changing the selected scope', async t => {
+  t.after(() => setLanguage('zh'));
+  setLanguage('zh');
+  const h = fixture({ capability: true });
+  await h.page.start();
+  await h.click('更新记录');
+  const history = nodes(h.root).find(n => n.tag === 'dialog');
+  const count = h.calls.length;
+  setLanguage('en');
+  assert.equal(h.calls.length, count);
+  assert.equal(history.open, true);
+  assert.match(history.textContent, /No records/);
+  setLanguage('zh');
+  assert.match(history.textContent, /暂无记录/);
+  await h.click('刷新数据');
+  const select = nodes(h.root).find(n => n.tag === 'select');
+  select.value = 'district:mock';
+  setLanguage('en');
+  assert.equal(select.value, 'district:mock');
+  assert.equal(h.calls.length, count);
+  await h.click('Next');
+  setLanguage('zh');
+  await h.click('确认开始');
+  const posts = h.calls.filter(c => c.options?.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(JSON.parse(posts[0].options.body).scope, 'district:mock');
+  h.page.dispose();
+  const before = h.root.textContent;
+  setLanguage('en');
+  assert.equal(h.root.textContent, before);
+});
 test('MZL-AC8 map status has no empty banner and history dialog remains visible', async () => {
   const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
   const browser = await chromium.launch({ headless: true });
@@ -105,6 +137,21 @@ test('AR-T3 readonly failure messages prioritize schedule, login and running wit
   await h.click('更新记录'); assert.match(h.root.textContent, /每日自动/);
   h.page.dispose();
 });
+
+test('EN-T6a1 status, history and auto refresh punctuation follows language', async t => {
+  const h = fixture({ capability: true, autoCapability: true });
+  h.data.districts[0].name_en = 'Synthetic District';
+  h.data.auto = { enabled: true, time: '17:00', time_zone: 'America/Los_Angeles', last: {
+    result: 'failed', districts: [{ id: 'mock', status: 'stopped', stop_reason: 'list:SelectorError' }] } };
+  t.after(() => { h.page.dispose(); setLanguage('zh'); });
+  setLanguage('zh'); await h.page.start();
+  assert.match(h.root.textContent, /17:00（太平洋时间）/);
+  assert.match(h.root.textContent, /合成片区（页面结构异常）/);
+  setLanguage('en'); await h.click('Update History');
+  assert.match(h.root.textContent, /17:00 \(Pacific Time\)/);
+  assert.match(h.root.textContent, /Synthetic District \(Unexpected page structure\)/);
+  assert.doesNotMatch(h.root.textContent, /[：，。；（）、]/u);
+});
 function fresh(source = 'db') {
   return { source, notice: '数据来自 DMS 抓取，非实时', global: { newest_fetched_at: iso },
     districts: [{ id: 'mock', newest_fetched_at: iso, oldest_fetched_at: iso, stations_with_data: 1, station_count: 4 }],
@@ -120,7 +167,7 @@ function fixture({ capability = false, autoCapability = false, failCapability = 
     postStatus: 202 };
   const request = async (url, options) => {
     calls.push({ url, options });
-    if (url === '/api/capabilities' && failCapability || url === '/api/freshness' && data.failFresh || url === '/api/refresh/status' && data.failStatus) throw Error('private secret');
+    if (url === '/api/capabilities' && failCapability || url === '/api/freshness' && data.failFresh || url === '/api/refresh/status' && data.failStatus || url.startsWith('/api/runs') && data.failRuns || url.startsWith('/api/refresh/preview') && data.failPreview) throw Error('private secret');
     const body = url === '/api/freshness' ? data.freshness : url === '/api/districts' ? { districts: data.districts }
       : url === '/api/capabilities' ? { refresh: capability, auto_refresh: autoCapability, warehouse_write: false }
         : url === '/api/auto-refresh/status' ? data.auto : url.startsWith('/api/runs') ? { runs: data.runs, source }
@@ -164,6 +211,54 @@ function progress() {
     station_index: 1, station_total: 4, route_index: 2, route_total: null, completed: ['DONE'], skipped: ['SKIP0'], failed: ['FAIL'],
     scope: { skipped: [{ code: 'SKIP0', reason: 'not_in_dms_menu' }] } };
 }
+
+test('EN-T5a English status, history and refresh use translated text and stable dialog ids', async t => {
+  setLanguage('en'); t.after(() => setLanguage('zh'));
+  const h = fixture({ capability: true, autoCapability: true });
+  h.data.districts[0].name_en = 'Synthetic District';
+  h.data.auto = { enabled: false };
+  await h.page.start();
+  assert.match(h.root.textContent, /Synthetic District.*With data \/ total/);
+  assert.match(h.root.textContent, /The shared computer is updating the data/);
+  assert.match(h.root.textContent, /Auto Refresh · Off/);
+  assert.deepEqual(nodes(h.root).filter(n => n.tag === 'h2').map(n => n.id), ['data-runs-title', 'data-refresh-title']);
+  await h.click('Update History'); assert.match(h.root.textContent, /No records/);
+  h.data.runs = [{ status: 'abandoned', trigger: 'schedule', scope: { type: 'district', district: 'mock' } }];
+  await h.click('Update History'); assert.match(h.root.textContent, /Abandoned.*Synthetic District.*Daily automatic/);
+  await h.click('Refresh Data'); assert.match(h.root.textContent, /Select scope/);
+  await h.click('Next'); assert.match(h.root.textContent, /Stations to process.*Station not in DMS/);
+  h.data.postStatus = 409; await h.click('Confirm and start');
+  assert.match(h.root.textContent, /A refresh is already in progress/);
+  assert.doesNotMatch(h.root.textContent, /[\u4e00-\u9fff]/u);
+  h.page.dispose();
+});
+
+test('EN-T5a English notices retain login and language instructions', async t => {
+  setLanguage('en'); t.after(() => setLanguage('zh'));
+  const h = fixture(); h.data.districts[0].name_en = 'Synthetic District';
+  h.data.freshness.run = { running: false, last: { status: 'stopped', needs_login: true, stop_reason: 'capture:NeedsLoginError' } };
+  await h.page.start(); assert.match(h.root.textContent, /last update failed.*npm run dms:login/s);
+  h.data.freshness.run.last.stop_reason = 'capture:DmsLanguageError';
+  await h.page.loadFreshness(); assert.match(h.root.textContent, /manually switch the language to Chinese.*npm run dms:login/s);
+  h.data.freshness.run = { running: false, auto_refresh: { day: '2026-11-11', district_count: 1, failed: [{ district: 'mock', stop_reason: 'list:SelectorError' }] } };
+  await h.page.loadFreshness(); assert.match(h.root.textContent, /automatic update failed.*Unexpected page structure/s);
+  assert.doesNotMatch(h.root.textContent, /[：，。；（）、]/u);
+  assert.doesNotMatch(h.root.textContent, /[\u4e00-\u9fff]/u); h.page.dispose();
+});
+
+test('EN-T5a English history and refresh errors remain translated', async t => {
+  setLanguage('en'); t.after(() => setLanguage('zh'));
+  const h = fixture({ capability: true, source: 'json' }); h.data.districts[0].name_en = 'Synthetic District';
+  h.data.failFresh = true; h.data.failStatus = true; await h.page.start();
+  assert.match(h.root.textContent, /Failed to load status/); assert.match(h.root.textContent, /Failed to load update progress/);
+  await h.click('Update History'); assert.match(h.root.textContent, /No records \(JSON fallback mode\)/);
+  h.data.failRuns = true; await h.click('Update History'); assert.match(h.root.textContent, /Failed to load update history/);
+  await h.click('Refresh Data'); h.data.failPreview = true; await h.click('Next');
+  assert.match(h.root.textContent, /Failed to load refresh scope/);
+  h.data.failPreview = false; await h.click('Next'); h.data.postStatus = 403;
+  await h.click('Confirm and start'); assert.match(h.root.textContent, /request unauthorized/);
+  assert.doesNotMatch(h.root.textContent, /[\u4e00-\u9fff]/u); h.page.dispose();
+});
 
 test('CD-T7 freshness renders timestamps, details, run messages and retains data after errors', async () => {
   const h = fixture(); await h.page.start();
@@ -357,4 +452,26 @@ test('MZL-T3 hides main map login and language notices while preserving profile 
   }
   const html = await readFile(new URL('../../web/map.html', import.meta.url), 'utf8');
   assert.match(html, /id="data-status"[^>]*data-hide-login-notice/);
+});
+
+
+test('EN-T6b pending preview, POST and polling use the current language', async t => {
+  t.after(() => setLanguage('zh'));
+  const h = fixture({ capability: true });
+  h.data.districts[0].name_en = 'Synthetic District';
+  await h.page.start(); await h.click('\u5237\u65b0\u6570\u636e');
+  const gate = match => { let release; const promise = new Promise(resolve => { release = resolve; }); h.data.gate = { match, promise }; return release; };
+  let release = gate(url => url.startsWith('/api/refresh/preview'));
+  const preview = h.click('\u4e0b\u4e00\u6b65');
+  setLanguage('en'); release(); await preview; h.data.gate = null;
+  assert.match(h.root.textContent, /Stations to process/);
+  release = gate(url => url === '/api/refresh');
+  const post = h.click('Confirm and start');
+  setLanguage('zh'); release(); await post; h.data.gate = null;
+  assert.equal(h.calls.filter(c => c.options?.method === 'POST').length, 1);
+  h.data.state = { state: 'running', progress: progress() }; await h.page.loadStatus();
+  const timers = [...h.timers.keys()]; setLanguage('en');
+  assert.deepEqual([...h.timers.keys()], timers);
+  assert.match(h.root.textContent, /Updating|in progress/i);
+  h.page.dispose();
 });

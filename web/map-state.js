@@ -1,5 +1,7 @@
+import { matchesFeature } from './map-legend-filter.js';
 import { compareRouteName } from './format.js';
-import { palette, routeColor } from './route-colors.js';
+import { palette, routeColor, dspColorKey } from './route-colors.js';
+export { dspColorKey } from './route-colors.js';
 import { difficultyColor, difficultyLevel } from './difficulty.js';
 import { priceColor, priceScale } from './price-scale.js';
 
@@ -39,6 +41,8 @@ export function selectionOutlineStyles({ zip = false, uncovered = false } = {}) 
 export const POLYGON_STYLE = Object.freeze({
   normal: Object.freeze({ fillOpacity: 0.34, difficultyFillOpacity: 0.55, priceFillOpacity: 0.85, color: '#0A101E', opacity: 0.55, weight: 0.8 }),
   focused: Object.freeze({ fillOpacity: 0.6, color: '#0A101E', opacity: 0.6, weight: 0.8 }),
+  filterMatch: Object.freeze({ fillOpacity: 0.6, color: '#0A101E', opacity: 0.9, weight: 1.4 }),
+  filteredOut: Object.freeze({ fillOpacity: 0.05, color: '#0A101E', opacity: 0.3, weight: 0.6 }),
   hover: Object.freeze({ fillOpacityIncrease: 0.2, color: '#ffffff', opacity: 1, weight: 2 }),
   selectedRoute: Object.freeze({ fillOpacity: 0.85, color: '#0A101E', opacity: 0.9, weight: 1.2 }),
   selectedZip: Object.freeze({ fillOpacity: 0.9, color: '#334155', opacity: 1, weight: 3 }),
@@ -69,7 +73,7 @@ export function polygonDifficulty(properties, selection = clearSelection()) {
   return { selected, value, level: difficultyLevel(value) };
 }
 
-export function polygonStyle(properties, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null, routeColors, groupColors) {
+export function polygonStyle(properties, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null, routeColors, groupColors, filter = null) {
   const scaleMode = colorMode === 'difficulty' || colorMode === 'price';
   const active = selection.route !== null;
   const selected = active && selection.route.route_id === properties.route_id;
@@ -78,13 +82,17 @@ export function polygonStyle(properties, selection = clearSelection(), colorMode
   const zip = selected && selection.zip?.postal_code === properties.postal_code;
   const { level } = polygonDifficulty(properties, selection);
   const outside = focusStation !== null && properties.station !== focusStation && !selected;
-  const style = outside ? POLYGON_STYLE.outside : faded ? (active && selection.station != null && properties.station === selection.station ? POLYGON_STYLE.siblings : POLYGON_STYLE.dimmed) : zip ? POLYGON_STYLE.selectedZip
+  const filtering = filter != null && filter.keys.size > 0;
+  const inScope = (focusStation === null || properties.station === focusStation) && (dsp === null || properties.dsp_name === dsp);
+  const filteredStyle = selected ? null : !inScope || !matchesFeature(properties, filter) ? POLYGON_STYLE.filteredOut
+    : active ? POLYGON_STYLE.siblings : POLYGON_STYLE.filterMatch;
+  const style = outside ? POLYGON_STYLE.outside : filtering && filteredStyle ? filteredStyle : faded ? (active && selection.station != null && properties.station === selection.station ? POLYGON_STYLE.siblings : POLYGON_STYLE.dimmed) : zip ? POLYGON_STYLE.selectedZip
     : selected ? POLYGON_STYLE.selectedRoute
       : (focusStation !== null || dsp !== null || !scaleMode) ? POLYGON_STYLE.focused : POLYGON_STYLE.normal;
   const vivid = vividRouteColor(modeColor(properties, colorMode, routeColors, groupColors, selection));
-  const transform = style === POLYGON_STYLE.normal ? null : (style === POLYGON_STYLE.dimmed || style === POLYGON_STYLE.siblings || style === POLYGON_STYLE.outside) ? ROUTE_FILL.dimmed : ROUTE_FILL.target;
+  const transform = style === POLYGON_STYLE.normal ? null : (style === POLYGON_STYLE.dimmed || style === POLYGON_STYLE.filteredOut || style === POLYGON_STYLE.siblings || style === POLYGON_STYLE.outside) ? ROUTE_FILL.dimmed : ROUTE_FILL.target;
   return { fillColor: scaleMode ? (colorMode === 'difficulty' ? difficultyColor(level) : modeColor(properties, colorMode, routeColors, groupColors, selection)) : transform ? transformRouteColor(vivid, transform) : vivid,
-    fillOpacity: colorMode === 'price' && (style === POLYGON_STYLE.normal || style === POLYGON_STYLE.focused) ? POLYGON_STYLE.normal.priceFillOpacity : colorMode === 'difficulty' && style === POLYGON_STYLE.normal ? style.difficultyFillOpacity : style.fillOpacity,
+    fillOpacity: colorMode === 'price' && (style === POLYGON_STYLE.normal || style === POLYGON_STYLE.focused || style === POLYGON_STYLE.filterMatch) ? POLYGON_STYLE.normal.priceFillOpacity : colorMode === 'difficulty' && style === POLYGON_STYLE.normal ? style.difficultyFillOpacity : style.fillOpacity,
     color: style.color, weight: style.weight, opacity: style.opacity };
 }
 
@@ -96,10 +104,10 @@ export function searchRoutes(routes, query) {
   return { exact: term ? matches.find(route => typeof route.route_name === 'string' && route.route_name.toLowerCase() === term) : undefined, matches };
 }
 
-export function filteredRoutes(routes, query, focusStation = null, dsp = null) {
+export function filteredRoutes(routes, query, focusStation = null, dsp = null, matches = null) {
   const classified = classifyQuery(query);
-  return searchRoutes(routes.filter(route => ((query && classified.kind !== 'zip') || !focusStation || route.station === focusStation)
-    && (dsp === null || route.dsp_name === dsp)), classified.kind === 'zip' ? '' : query);
+  return searchRoutes(routes.filter(route => ((!matches && query && classified.kind !== 'zip') || !focusStation || route.station === focusStation)
+    && (dsp === null || route.dsp_name === dsp) && (!matches || matches(route))), classified.kind === 'zip' ? '' : query);
 }
 
 export const ROUTE_FILL = Object.freeze({ saturation: 1, lightness: 0,
@@ -347,7 +355,6 @@ export function assignRouteColors(features, vertexIndex) {
 
 
 // Empty DSPs have no allocation key and always use the neutral swatch.
-export const dspColorKey = name => name ? String(name).slice(String(name).lastIndexOf('-') + 1) || null : null;
 export const UNASSIGNED_COLOR = '#94a3b8';
 
 export const GROUP_COLOR_ASSIGN = Object.freeze({ minGlobalDeltaE: 20 });

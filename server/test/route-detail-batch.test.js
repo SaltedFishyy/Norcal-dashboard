@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 import { writePageFailureDiagnostic } from '../src/dms/batch-diagnostics.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';

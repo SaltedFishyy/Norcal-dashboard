@@ -1,10 +1,12 @@
 import { readViewDate, withViewDate, withSelection, apiUrl, dateOptions, formatViewDate, syncNavLinks } from './date-view.js';
 import { dspOptions, appendTechnical } from './format.js';
 import { createMapView } from './map-view.js';
+import { createFilterIndex } from './map-legend-filter.js';
 import { createMapPanel } from './map-panel.js';
 import { clearSelection, selectRoute, selectZip, classifyQuery, filteredRoutes, assignAllColors } from './map-state.js';
 import { mapText as t, warehouseText, localizeMap } from './map-text.js';
-import { chooseSelection, readSelection, saveSelection, readMapScope, saveMapScope, populateDistricts, populateStations } from './station-preference.js';
+import { chooseSelection, readSelection, saveSelection, readMapScope, saveMapScope, populateDistricts, populateStations, districtLabel } from './station-preference.js';
+import { tr, onLanguageChange } from './i18n.js';
 
 export const DISTRICT_CACHE_MS = 5 * 60 * 1000;
 // Keep the basemap available even when startup stalls or start() is never called.
@@ -22,7 +24,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   localizeMap(doc);
   const districtSelect = element('district'), stationSelect = element('station'), message = element('message'), retry = element('retry');
   let selection = clearSelection(), sequence = 0, zipSequence = 0, stationsLoaded = false, stationData, colorMode = 'route';
-  let districtCache = null;
+  let districtCache = null, legendFilter = null, legendIndex = null;
   let districts = [], selected = {}, scope = readMapScope(storage), dsp = null;
   const dspSelect = element('dsp');
   const dateSelect = element('date');
@@ -34,11 +36,11 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   function updateDateView() {
     syncNavLinks(doc, viewDate);
     if (element('date-notice')) element('date-notice').hidden = !viewDate;
-    if (element('date-text')) element('date-text').textContent = viewDate ? `正在查看 ${formatViewDate(viewDate)} 的数据` : '';
+    if (element('date-text')) element('date-text').textContent = viewDate ? tr(`正在查看 ${formatViewDate(viewDate)} 的数据`, `Viewing data for ${formatViewDate(viewDate)}`) : '';
     const available = days.find(item => item.day === viewDate)?.stations_with_data || [];
     const missing = (currentDistrict()?.stations || []).filter(station => !available.includes(station.code));
     if (element('date-missing')) element('date-missing').textContent = viewDate && !focus() && missing.length
-      ? ` · 当天无数据的站点：${missing.map(station => station.code).join('、')}` : '';
+      ? tr(` · 当天无数据的站点：${missing.map(station => station.code).join('、')}`, ` · Stations without data on this date: ${missing.map(station => station.code).join(', ')}`) : '';
   }
   function setViewDate(date) {
     viewDate = date;
@@ -87,24 +89,45 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     selection = next; view.applySelection(selection); panel.applySelection(selection);
   };
   const deselect = (restore = false) => {
-    zipSequence++; panel.searchStatus('success'); updateSelection(clearSelection(focus()));
+    zipSequence++; searchStatus('success'); updateSelection(clearSelection(focus()));
     if (restore && previousView) view.map.setView(previousView.center, previousView.zoom);
     previousView = null;
   };
+  function rebuildLegendIndex() {
+    legendIndex = stationData && ['difficulty', 'price', 'dsp', 'station'].includes(colorMode)
+      ? createFilterIndex(stationData.routes, stationData.features.features, colorMode) : null;
+  }
+  function updateLegendFilter() {
+    const counts = legendIndex?.counts({ station: focus(), dsp }) ?? new Map();
+    if (legendFilter && ['dsp', 'station', 'price'].includes(colorMode)) {
+      const keys = new Set([...legendFilter.keys].filter(key => counts.has(key)));
+      legendFilter = keys.size && !(colorMode === 'station' && focus() !== null) ? { mode: colorMode, keys } : null;
+    }
+    view.setLegendFilter(legendFilter, counts);
+    panel.setLegendFilter(legendFilter, legendIndex);
+  }
+  function setLegendKeys(keys) {
+    const selectedKeys = new Set(keys);
+    legendFilter = legendIndex && selectedKeys.size ? { mode: colorMode, keys: selectedKeys } : null;
+    if (selection.route && legendFilter && !legendIndex.matchesRoute(selection.route, legendFilter)) deselect();
+    updateLegendFilter();
+    previousView = null;
+    view.fitLegend();
+  }
   const view = createMapView({ leaflet, protomaps, document: doc, fetch: request,
-    onDsp: value => changeDsp(value),
-    onColorMode: mode => { colorMode = mode; view.setColorMode(colorMode); panel.setColorMode(colorMode); },
+    onLegendKeys: setLegendKeys,
+    onColorMode: mode => { if (mode !== colorMode) legendFilter = null; colorMode = mode; rebuildLegendIndex(); view.setColorMode(colorMode); panel.setColorMode(colorMode); updateLegendFilter(); },
     onZip: properties => {
-      zipSequence++; panel.searchStatus('success');
+      zipSequence++; searchStatus('success');
       const route = stationData?.routes.find(row => row.route_id === properties.route_id);
       updateSelection(selectZip({ ...properties, route, fetched_at: stationData?.stations?.find(station => station.code === properties.station)?.fetched_at }, properties.station));
     }, onClear: () => deselect(),
     onBasemapError: () => {
       element('basemap-message').hidden = false;
-      element('basemap-message').textContent = t.basemapError;
+      basemapMessage(() => t.basemapError);
     } });
   const chooseRoute = async routeId => {
-    zipSequence++; panel.searchStatus('success');
+    zipSequence++; searchStatus('success');
     const route = stationData.routes.find(row => row.route_id === routeId);
     if (scope === 'station' && route.station !== focus()
       && currentDistrict()?.stations.some(station => station.code === route.station)) {
@@ -116,6 +139,10 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     view.fitRoute(routeId);
   };
   const panel = createMapPanel({ document: doc, onClear: () => deselect(true), onRoute: chooseRoute, onSearch: searchQuery, linkContext: () => ({ district: districtSelect.value, date: viewDate }) });
+  let lastSearch = ['success', () => ''], lastBasemap = () => '', lastWarehouse = () => '';
+  function searchStatus(state, makeText = () => '') { lastSearch = [state, makeText]; panel.searchStatus(state, makeText()); }
+  function basemapMessage(makeText) { lastBasemap = makeText; element('basemap-message').textContent = makeText(); }
+  function warehouseMessage(makeText) { lastWarehouse = makeText; element('warehouse-message').textContent = makeText(); }
   let basemapStarted = false, startupCalled = false;
   let resolveBasemap, rejectBasemap;
   const basemapReady = new Promise((resolve, reject) => { resolveBasemap = resolve; rejectBasemap = reject; });
@@ -152,7 +179,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       return loaded;
     }).catch(() => {
       if (current === warehouseSequence && districtSelect.value === district)
-        element('warehouse-message').textContent = warehouseText.loadError;
+        warehouseMessage(() => warehouseText.loadError);
       return false;
     });
     return warehouseLoading;
@@ -161,8 +188,8 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     let layer, initializationFailed = false;
     try {
       const [{ createWarehouseLayer }, { createWarehousePanel }] = await loadWarehouseModules();
-      layer = createWarehouseLayer({ leaflet, map: view.map, document: doc, fetch: request,
-        onError: value => { if (!initializationFailed) element('warehouse-message').textContent = value; } });
+      layer = createWarehouseLayer({ leaflet, map: view.map, document: doc, fetch: request, getDistricts: () => districts,
+        onError: value => { if (!initializationFailed) warehouseMessage(value ? () => warehouseText.loadError : () => ''); } });
       warehouseLayer = layer;
       if (stationData) void loadWarehouses(districtSelect.value);
       let writable = false;
@@ -194,50 +221,52 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       warehouseLayer = noopWarehouse;
       try { layer?.clear(); } catch { /* Optional cleanup must not affect the route map. */ }
       element('warehouses').hidden = true;
-      element('warehouse-message').textContent = warehouseText.loadError;
+      warehouseMessage(() => warehouseText.loadError);
     }
   }
   function clear() { previousView = null; districtCache = null; dspSelect.disabled = true; zipSequence++; stationData = null; selection = clearSelection(focus()); view.clear(); panel.clear(); }
-  function status(state, value, technical) {
+  let lastStatus;
+  function status(state, makeText, makeTechnical = () => '') {
+    lastStatus = [state, makeText, makeTechnical];
     message.replaceChildren();
-    message.textContent = value;
-    appendTechnical(message, technical);
+    message.textContent = makeText();
+    appendTechnical(message, makeTechnical());
     message.className = state === 'error' ? 'map-error' : '';
     element('content').setAttribute('aria-busy', String(state === 'loading'));
     retry.hidden = state === 'loading' || state === 'success';
   }
   function showError(code, station) {
     if (['snapshot_not_found', 'station_not_found'].includes(code)) {
-      status('empty', viewDate ? historicalEmpty(station) : t.noData(station, code)); return;
+      status('empty', () => viewDate ? historicalEmpty(station) : t.noData(station, code)); return;
     }
     const safeCode = knownErrors.has(code) ? code : 'internal_error';
-    status('error', t.loadError(safeCode), t.loadErrorTechnical(safeCode, station));
+    status('error', () => t.loadError(safeCode), () => t.loadErrorTechnical(safeCode, station));
   }
   function historicalEmpty(station) {
-    return station ? `该站点在 ${formatViewDate(viewDate)} 没有数据` : '该日无数据';
+    return station ? tr(`该站点在 ${formatViewDate(viewDate)} 没有数据`, `No data for this station on ${formatViewDate(viewDate)}`) : tr('该日无数据', 'No data for this date');
   }
   async function searchQuery(query, enter) {
     const current = ++zipSequence, classified = classifyQuery(query);
-    panel.searchStatus('success');
+    searchStatus('success');
     if (classified.kind !== 'zip') {
       if (enter) {
-        const { exact, matches } = filteredRoutes(stationData?.routes || [], query, focus(), dsp);
+        const { exact, matches } = filteredRoutes(stationData?.routes || [], query, focus(), dsp, legendFilter ? route => legendIndex.matchesRoute(route, legendFilter) : null);
         const route = exact || (matches.length === 1 ? matches[0] : undefined);
         if (route) await chooseRoute(route.route_id);
       }
       return;
     }
-    panel.searchStatus('loading', t.zipLoading(query.trim()));
+    searchStatus('loading', () => t.zipLoading(query.trim()));
     try {
       const response = await request(apiUrl('/api/route-map/zip', { postal_code: query.trim() }, viewDate), { cache: 'no-store' });
       const data = await response.json();
       if (current !== zipSequence) return;
       if (response.status !== 200) {
-        panel.searchStatus('error', t.zipError(knownErrors.has(data?.error) ? data.error : 'internal_error')); return;
+        searchStatus('error', () => t.zipError(knownErrors.has(data?.error) ? data.error : 'internal_error')); return;
       }
       if (data.status !== 'multi_station' && data.station && !currentDistrict()?.stations.some(station => station.code === data.station)) {
         const owner = districts.find(district => district.stations.some(station => station.code === data.station));
-        panel.searchStatus('success', '该 ZIP 属于 ' + (owner?.name_zh || '未分配站点') + '/' + data.station); return;
+        searchStatus('success', () => tr('该 ZIP 属于 ', 'This ZIP belongs to ') + (owner ? districtLabel(owner) : tr('未分配站点', 'Unassigned station')) + '/' + data.station); return;
       }
       if (scope === 'station' && data.status !== 'multi_station' && data.station && data.station !== focus()
         && currentDistrict()?.stations.some(station => station.code === data.station)) {
@@ -247,40 +276,42 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       }
       updateSelection(selectZip(data, data.station || focus()));
       if (data.geometry) view.fitZip(data.geometry);
-      panel.searchStatus('success');
+      searchStatus('success');
     } catch {
-      if (current === zipSequence) panel.searchStatus('error', t.zipError('network_error'));
+      if (current === zipSequence) searchStatus('error', () => t.zipError('network_error'));
     }
   }
   function applyStation({ data, routeColors, groupColors }, station, district, reuse = false) {
-    stationData = data; panel.render(data, { focusStation: station, routeColors, groupColors });
+    stationData = data; rebuildLegendIndex(); panel.render(data, { focusStation: station, routeColors, groupColors });
     if (reuse) view.setFocusStation(station, { fit: true });
     else view.render(data, { fitToStation: true, focusStation: station, routeColors, groupColors });
     updateSelection(clearSelection(station));
     const options = dspOptions(data.routes, station);
     if (!options.includes(dsp)) dsp = null;
-    dspSelect.replaceChildren();
-    for (const name of ['', ...options]) {
-      const option = doc.createElement('option'); option.value = name; option.textContent = name || t.allDsp;
-      dspSelect.append(option);
-    }
-    dspSelect.value = dsp || ''; dspSelect.disabled = false;
-    view.setDsp(dsp); panel.setDsp(dsp);
+    renderDspOptions(options);
+    dspSelect.disabled = false;
+    view.setDsp(dsp); panel.setDsp(dsp); updateLegendFilter();
     retainedZipHint();
     const routes = station ? data.routes.filter(route => route.station === station) : data.routes;
     const day = days.find(item => item.day === viewDate);
     const empty = viewDate && (data.empty === true || routes.length === 0 || (station
       ? day ? !day.stations_with_data?.includes(station) : routes.length === 0
       : !day || day.has_data === false));
-    status(empty ? 'empty' : 'success', empty ? historicalEmpty(station) : routes.length === 0 ? t.noRoutes
-      : routes.reduce((sum, route) => sum + route.mapped_count, 0) === 0 ? t.noBoundaries : t.loaded(station || currentDistrict()?.name_zh));
+    status(empty ? 'empty' : 'success', () => (empty ? historicalEmpty(station) : routes.length === 0 ? t.noRoutes
+      : routes.reduce((sum, route) => sum + route.mapped_count, 0) === 0 ? t.noBoundaries : t.loaded(station || (currentDistrict() && districtLabel(currentDistrict())))) + (data.details_status === 'invalid' ? ` ${t.invalidDetail}` : ''));
     if (!empty && routes.some(route => route.mapped_count > 0)) message.className = 'sr-only';
-    if (data.details_status === 'invalid') {
-      message.textContent += ` ${t.invalidDetail}`; message.className = 'map-warning';
-    }
+    if (data.details_status === 'invalid') message.className = 'map-warning';
     if (warehouseDistrict !== district) {
       void loadWarehouses(district);
     }
+  }
+  function renderDspOptions(options) {
+    dspSelect.replaceChildren();
+    for (const name of ['', ...options]) {
+      const option = doc.createElement('option'); option.value = name; option.textContent = name || t.allDsp;
+      dspSelect.append(option);
+    }
+    dspSelect.value = dsp || '';
   }
   async function loadStation({ reuseCache = false } = {}) {
     previousView = null;
@@ -293,11 +324,11 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       zipSequence++;
       updateDateView();
       try { applyStation(cached, station, district, true); return true; }
-      catch { clear(); status('error', t.networkError); return; }
+      catch { clear(); status('error', () => t.networkError); return; }
     }
     clear();
     updateDateView();
-    status('loading', t.loadingStation(station || currentDistrict()?.name_zh));
+    status('loading', () => t.loadingStation(station || (currentDistrict() && districtLabel(currentDistrict()))));
     try {
       const response = await request(apiUrl('/api/route-map/district', { district }, viewDate), { cache: 'no-store' });
       const data = await response.json();
@@ -308,14 +339,14 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       districtCache = { district, viewDate, data, routeColors, groupColors, loadedAt: Date.now() };
       return true;
     } catch {
-      if (current === sequence) { clear(); status('error', t.networkError); }
+      if (current === sequence) { clear(); status('error', () => t.networkError); }
     }
   }
   async function start() {
     const firstStart = !startupCalled;
     startupCalled = true;
     const current = ++sequence;
-    clear(); status('loading', t.loadingStations); stationSelect.disabled = true; districtSelect.disabled = true;
+    clear(); status('loading', () => t.loadingStations); stationSelect.disabled = true; districtSelect.disabled = true;
     try {
       const response = await request('/api/districts', { cache: 'no-store' });
       const data = await response.json();
@@ -348,9 +379,9 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
       } else if (route) {
         const match = stationRoutes.find(row => String(row.route_id) === route);
         if (match) await chooseRoute(match.route_id);
-        else panel.searchStatus('error', '该日数据中找不到该线路');
+        else searchStatus('error', () => tr('该日数据中找不到该线路', 'Route not found in the data for this date'));
       }
-    } catch { status('error', t.stationsError); }
+    } catch { status('error', () => t.stationsError); }
     finally {
       if (firstStart) {
         const params = new URLSearchParams(search);
@@ -366,7 +397,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   }
   function retainedZipHint() {
     const query = element('search').value || '';
-    if (classifyQuery(query).kind === 'zip') panel.searchStatus('success', t.retainedZip(query.trim()));
+    if (classifyQuery(query).kind === 'zip') searchStatus('success', () => t.retainedZip(query.trim()));
   }
   function changeDsp(value) {
     zipSequence++;
@@ -374,7 +405,7 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
     dspSelect.value = dsp || '';
     const route = selection.route && stationData?.routes.find(row => row.route_id === selection.route.route_id);
     if (dsp !== null && selection.route && route?.dsp_name !== dsp) deselect();
-    view.setDsp(dsp); panel.setDsp(dsp);
+    view.setDsp(dsp); panel.setDsp(dsp); updateLegendFilter();
     retainedZipHint();
   }
   dspSelect.addEventListener('change', () => changeDsp(dspSelect.value));
@@ -389,7 +420,9 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   stationSelect.addEventListener('change', changeStation);
   async function changeDistrict() {
     const current = ++sequence;
+    legendFilter = null; legendIndex = null;
     clear();
+    updateLegendFilter();
     element('warehouse-notice').replaceChildren();
     selected = chooseSelection({ districts, urlDistrict: districtSelect.value, saved: selected });
     populateStations(doc, stationSelect, currentDistrict(), true);
@@ -406,8 +439,23 @@ export function createMapPage({ leaflet = globalThis.L, protomaps = globalThis.p
   districtSelect.addEventListener('change', changeDistrict);
   retry.addEventListener('click', () => { districtCache = null; return stationsLoaded ? loadStation() : start(); });
   doc.addEventListener('keydown', event => { if (event.key === 'Escape' && !warehousePanel.isOpen() && !panel.closeCoverage()) deselect(); });
+  function refreshLanguage() {
+    localizeMap(doc); updateDateView();
+    if (districts.length) {
+      const districtValue = districtSelect.value, stationValue = stationSelect.value;
+      const districtDisabled = districtSelect.disabled, stationDisabled = stationSelect.disabled;
+      populateDistricts(doc, districtSelect, districts); districtSelect.value = districtValue; districtSelect.disabled = districtDisabled;
+      populateStations(doc, stationSelect, currentDistrict(), true); stationSelect.value = stationValue; stationSelect.disabled = stationDisabled;
+      renderDateOptions();
+      if (stationData) renderDspOptions(dspOptions(stationData.routes, focus()));
+    }
+    if (lastStatus) { const className = message.className; status(...lastStatus); message.className = className; }
+    searchStatus(...lastSearch); basemapMessage(lastBasemap); warehouseMessage(lastWarehouse);
+    panel.refreshLanguage?.(); view.refreshLanguage?.(); warehouseLayer.refreshLanguage?.(); warehousePanel.refreshLanguage?.();
+  }
+  onLanguageChange(refreshLanguage);
   void initializeWarehouses();
-  return { start, loadStation, searchQuery, map: view.map, basemapReady };
+  return { start, loadStation, searchQuery, setLegendKeys, map: view.map, basemapReady };
 }
 
 if (typeof document !== 'undefined') void createMapPage().start();

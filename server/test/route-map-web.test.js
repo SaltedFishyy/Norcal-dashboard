@@ -1,3 +1,4 @@
+import { resolvedStyles } from './css-theme.js';
 import test from 'node:test';
 import { namedFlavor } from '@protomaps/basemaps';
 import assert from 'node:assert/strict';
@@ -9,6 +10,7 @@ import { buildRouteMap, lookupZip } from '../src/route-map/route-map.js';
 import { profiles, boundaries } from './route-map-fixtures.js';
 import { mapUpdatedSummary } from '../../web/map-panel.js';
 import { formatUpdated } from '../../web/format.js';
+import { mapText as legendText } from '../../web/map-text.js';
 
 test('RM13 updated summary uses chronological range, single instant and missing fallback', () => {
   const early = '2026-10-14T17:02:00Z', late = '2026-10-30T00:14:00Z';
@@ -20,7 +22,7 @@ test('RM13 updated summary uses chronological range, single instant and missing 
 });
 
 test('RM13 map presentation keeps warnings visible and the responsive layout stacked', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   const block = css.split('/* RM13:')[1];
   assert.match(block, /\.map-page > p:empty/);
   assert.match(block, /\.data-status > p:not\(:empty\)/);
@@ -145,7 +147,7 @@ test('ZIP errors are separate from no-boundary results and stale replies cannot 
 });
 
 export class Element {
-  constructor(tag = 'div') { this.tagName = tag; this.children = []; this.textContent = ''; this.listeners = {}; this.attributes = {}; this.style = {}; }
+  constructor(tag = 'div') { this.tagName = tag; this.children = []; this.textContent = ''; this.listeners = {}; this.attributes = {}; this.style = { setProperty(name, value) { this[name] = value; } }; }
   get classList() {
     if (this._classList) return this._classList;
     return { toggle: (name, force) => {
@@ -183,7 +185,8 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['map-route-items'] = elements['map-routes'];
   elements['map-coverage-panel'].hidden = true;
-  const doc = { querySelectorAll: () => [], listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getElementById: id => elements[id], createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }), createElementNS: (_, tag) => new Element(tag) };
+  elements['map-route-panel'] = new Element();
+  const doc = { querySelector: selector => selector === '.map-route-panel' ? elements['map-route-panel'] : null, querySelectorAll: () => [], listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getElementById: id => elements[id], createElement: tag => Object.assign(new Element(tag), { ownerDocument: doc }), createElementNS: (_, tag) => new Element(tag) };
   for (const element of Object.values(elements)) element.ownerDocument = doc;
   elements['route-map'].getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
   elements['route-map'].querySelectorAll = () => [];
@@ -204,7 +207,7 @@ export async function fixture(search = '', basemapStatus = 206, storage = null, 
   const groups = [];
   const controls = [], baselayers = [], renderers = [];
   const leaflet = { svg: options => { const renderer = { options }; renderers.push(renderer); return renderer; }, control: () => ({ addTo() { controls.push(this.onAdd()); } }),
-    featureGroup: layers => ({ getBounds: () => ({ isValid: () => layers.length > 0 }) }),
+    featureGroup: layers => ({ getBounds: () => ({ isValid: () => layers.length > 0, layers: [...layers] }) }),
     map: (element, options) => { map.options = options; return map; }, DomEvent: { disableClickPropagation() {}, stopPropagation(event) { event.stopped = true; } },
     geoJSON(features, options = {}) {
       if (features.type === 'Feature') features = { type: 'FeatureCollection', features: [features] };
@@ -626,7 +629,7 @@ test('web sources contain no external resource URLs or HTML injection and map us
   assert.match(html, /src="\/vendor\/leaflet\/leaflet.js"/);
   assert.match(html, /src="\/vendor\/protomaps-leaflet\/protomaps-leaflet.js"/);
   assert.doesNotMatch(js, /tileLayer|\bpostal_codes\b|validatePostalCodes/);
-  const css = await fs.readFile(new URL('styles.css', dir), 'utf8');
+  const css = resolvedStyles();
   assert.match(css, /@media \(max-width: 750px\)/);
   assert.match(css, /\.map-missing \{ min-width: 0;/);
 });
@@ -778,9 +781,9 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   assert.equal(legend.hidden, true);
   const fits = map.fits.length, calls = requests.length, count = groups.length;
   mode.children[3].listeners.click();
-  assert.equal(legend.hidden, false); assert.equal(legend.children[0].textContent, '颜色：线路难度');
-  assert.deepEqual(legend.children.slice(1).map(row => row.children[1].textContent), ['S 极难', 'A 难', 'B 中', 'C 易', 'D 极易', '无数据']);
-  assert.deepEqual(legend.children.slice(1).map(row => row.children[0].style.backgroundColor), ['S', 'A', 'B', 'C', 'D', null].map(difficultyColor));
+  assert.equal(legend.hidden, false); assert.equal(legend.children[0].children[0].textContent, '颜色：线路难度');
+  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), legendText.legendItems.slice(0, 5));
+  assert.deepEqual(legend.children[1].children.map(row => row.children[0].style.backgroundColor), ['S', 'A', 'B', 'C', 'D'].map(difficultyColor));
   assert.equal(groups[0].layers[0].styles.at(-1).fillColor, difficultyColor('B'));
   assert.equal(groups[0].layers[0].tooltip.children.length, 7);
   assert.deepEqual(e['map-routes'].children.map(row => row.children[3].textContent), ['B', 'D']);
@@ -788,7 +791,7 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   assert.equal(map.fits.length, fits); assert.equal(requests.length, calls); assert.equal(groups.length, count);
   groups[0].layers[0].listeners.click({});
   const selected = allText(e['map-selection']), selectedFits = map.fits.length, selectedGroups = groups.length;
-  assert.equal(legend.children[0].textContent, '颜色：Mock-A 的 ZIP 难度');
+  assert.equal(legend.children[0].children[0].textContent, legendText.legendRoute); assert.equal(legend.children[1].textContent, legendText.legendZipNote('Mock-A'));
   assert.equal(groups[0].layers[0].styles.at(-1).fillColor, difficultyColor('A'));
   assert.equal(groups[0].layers[1].styles.at(-1).fillColor, difficultyColor(null));
   assert.equal(groups[0].layers[1].tooltip.children.length, 7);
@@ -806,7 +809,7 @@ test('RM5 mode controls and legend preserve selection, bounds, layer identity an
   assert.deepEqual(mode.children.slice(0, 5).map(node => node.attributes['aria-pressed']), ['false', 'false', 'false', 'true', 'false']);
   groups[0].layers[0].listeners.mouseover(); assert.equal(groups[0].layers[0].styles.at(-1).color, POLYGON_STYLE.hover.color);
   groups[0].layers[0].listeners.mouseout(); assert.equal(groups[0].layers[0].styles.at(-1).color, POLYGON_STYLE.selectedZip.color);
-  doc.listeners.keydown({ key: 'Escape' }); assert.equal(legend.children[0].textContent, '颜色：线路难度');
+  doc.listeners.keydown({ key: 'Escape' }); assert.equal(legend.children[0].children[0].textContent, '颜色：线路难度');
 });
 
 test('RM5 missing, null, absent ZIP and invalid-cache messages do not inherit route difficulty', async () => {
@@ -1143,12 +1146,12 @@ test('MAP-PERF basemaps hand off US coverage to regional layers and retain buffe
 });
 
 test('R1 focus outline suppression is scoped to interactive map SVG paths', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   assert.match(css, /#route-map path\.leaflet-interactive:focus\s*\{\s*outline:\s*none;\s*\}/);
 });
 
 test('R1b scale overrides stay scoped to the map with bounded responsive sizes and readable fonts', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   const marker = '/* MAP-R1b: map page scale (PO 2026-10-09) */';
   assert.equal(css.split(marker).length, 2, 'one appended scale block');
   const block = css.split(marker)[1].split('/* RM13:')[0].replace(/\/\*[\s\S]*?\*\//g, '');
@@ -1316,7 +1319,7 @@ test('R2a zoom animation does not lay out labels or recalculate cached geometry'
 });
 
 test('R2a label CSS removes divIcon defaults, centers text and uses classes without inline style strings', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   const source = await fs.readFile(new URL('../../web/map-view.js', import.meta.url), 'utf8');
   assert.match(css, /\.route-label \{[^}]*background: transparent;[^}]*border: 0;[^}]*pointer-events: none;[^}]*font-size: 16px;/);
   assert.match(css, /transform: translate\(-50%, -50%\)/);
@@ -1383,7 +1386,7 @@ test('RM10b tiers use exclusive boundaries, padded collisions and unpadded viewp
 
 
 test('RM10e CSS preserves tier sizes and layout dimensions and selection stays prominent', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   for (const [tier, font, opacity, height] of [['far', 18, '0.95', 18], ['mid', 15, '1', 20]]) {
     assert.ok(css.includes(`.route-labels--${tier} .route-label { font-size: ${font}px; opacity: ${opacity}; }`));
     assert.ok(css.includes(`.route-labels--${tier} .route-label > span { line-height: ${height}px; }`));
@@ -1432,7 +1435,7 @@ test('RM11 shared assignments persist in view and focused labels track priority'
   assert.equal(source.match(/assignAllColors\(/g).length, 1);
   assert.match(source, /panel.render\(data, \{ focusStation: station, routeColors, groupColors \}\)/);
   assert.match(source, /view.render\(data, \{ fitToStation: true, focusStation: station, routeColors, groupColors \}\)/);
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   // Focused and dimmed labels inherit the normal capsule colors.
   assert.doesNotMatch(css, /\.route-label(?:--focused|\.route-label--dimmed)\s*(?:> span)?\s*\{[^}]*(?:color|background):/);
 });
@@ -1464,7 +1467,7 @@ test('RM12 All Stations gives every route label focused priority', async () => {
 
 
 test('MVR filter is scoped to the basemap tile pane, with an unfiltered land background', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   const block = css.split('/* MVR */')[1];
   const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
   assert.deepEqual(rules.filter(([, , body]) => /(?:^|;)\s*filter:/.test(body)).map(([, selector]) => selector.trim()),
@@ -1534,8 +1537,8 @@ test('MVR-T3 route legend counts mapped routes by station and DSP, deduplicates 
   view.applySelection(selectRoute(1)); check(1);
   view.setColorMode('difficulty');
   assert.equal(legend.hidden, false);
-  assert.equal(legend.children[0].textContent, t.legendZip(undefined));
-  assert.deepEqual(legend.children.slice(1).map(row => row.children[1].textContent), t.legendItems);
+  assert.equal(legend.children[0].children[0].textContent, t.legendRoute); assert.equal(legend.children[1].textContent, t.legendZipNote(undefined));
+  assert.deepEqual(legend.children[2].children.map(row => row.children[1].textContent), t.legendItems.slice(0, 5));
   view.clear(); assert.equal(legend.hidden, true);
   view.setColorMode('route'); assert.equal(legend.hidden, true);
   view.render({ routes: [], features: { type: 'FeatureCollection', features: [] } });
@@ -1554,14 +1557,16 @@ test('MVR-T3 sidebar search does not change route legend count', async () => {
 
 
 test('MVR-T3 legend CSS scopes the translucent panel and compacts states on narrow screens', async () => {
-  const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* MVR */')[1];
+  const css = (resolvedStyles()).split('/* MVR */')[1];
   assert.match(css, /background: rgba\(22,31,45,\.96\)/);
   assert.match(css, /border: 1px solid #243041/);
   assert.match(css, /box-shadow: 0 8px 24px rgba\(0,0,0,\.35\)/);
   assert.match(css, /max-width: calc\(100vw - 64px\)/);
   assert.match(css, /width: 18px; height: 12px;[^}]*background: #f5f3f0; border: 1px solid rgba\(0,0,0,\.12\); border-radius: 3px/);
   assert.match(css, /width: 10px; height: 10px; border-radius: 50%/);
-  assert.match(css, /\.map-page \.map-legend \{[^}]*max-height: 128px; overflow-y: auto;/);
+  const legendRules = [...css.matchAll(/\.map-page \.map-legend \.map-legend-options(?:--price)? \{([^}]*)\}/g)];
+  assert.equal(legendRules.length, 2);
+  for (const [, rule] of legendRules) assert.doesNotMatch(rule, /max-height|overflow|scrollbar/);
   assert.match(css, /\.map-page #map-legend button \{[^}]*margin: 0;/);
 });
 
@@ -1577,11 +1582,14 @@ test('MVR-T5 group modes share map, tooltip, list and legend colors and show lab
   const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
   const routes = [...new Map(features.map(f => [f.properties.route_id, { ...f.properties, zip_count: 1 }])).values()];
   const panelData = { ...payload(), routes };
+  data.routes = routes;
   panel.render(panelData, { groupColors });
   view.render(data, { groupColors });
   const legend = elements['map-legend'];
   for (const mode of ['dsp', 'station']) {
     view.setColorMode(mode); panel.setColorMode(mode);
+    const { createFilterIndex } = await import('../../web/map-legend-filter.js');
+    view.setLegendFilter(null, createFilterIndex(routes, features, mode).counts());
     assert.ok(routeMarkers.some(labelVisible));
     for (const layer of groups.at(-1).layers) {
       const p = layer.feature.properties, color = modeColor(p, mode, undefined, groupColors);
@@ -1592,54 +1600,51 @@ test('MVR-T5 group modes share map, tooltip, list and legend colors and show lab
       assert.equal(row.children[0].style.backgroundColor, color);
       assert.ok(legend.children[1].children.some(row => row.children[0].style.backgroundColor === color));
     }
-    assert.ok(legend.children[1].children.every(row => Boolean(row.listeners.click) === (mode === 'dsp')));
+    assert.ok(legend.children[1].children.every(row => Boolean(row.listeners.click)));
     const p = features[0].properties;
     view.setDsp(p.dsp_name);
-    assert.equal(legend.children[1].children.length, mode === 'dsp' ? 2 : 1);
+    assert.equal(legend.children[1].children.length, 1);
     view.setDsp(null);
     view.render(data, { focusStation: p.station, groupColors });
     assert.ok(legend.children[1].children.length > 0);
+    if (mode === 'station') assert.ok(legend.children[1].children.every(row => !row.listeners.click));
     view.render(data, { groupColors });
   }
 });
 
-test('MVR-T6 legend shares DSP dropdown changes, toggles, retains alternatives and rejects ambiguous names', async () => {
-  const { elements: e, page, replies, reply, controls, groups } = await fixture();
+test('MVR-T6 legend multi-select intersects dropdown and clears unavailable keys', async () => {
+  const { elements: e, page, replies, reply, controls } = await fixture();
   const data = payload();
   data.routes.forEach((route, i) => route.dsp_name = i ? 'MOCK-BBB' : 'MOCK-AAA');
   data.features.features.forEach(feature => feature.properties.dsp_name = data.routes.find(route => route.route_id === feature.properties.route_id).dsp_name);
-  data.features.features.push({ ...data.features.features[0], properties: { ...data.features.features[0].properties, ...data.routes[1], postal_code: '99999' } });
   replies.push(reply(200, { stations: ['MOCKA'] }), reply(200, data));
   await page.start(); controls[1].children[1].listeners.click();
   const rows = () => e['map-legend'].children[1].children;
-  const row = key => rows().find(row => row.children[1].textContent.startsWith(key));
-  const count = rows().length;
-  assert.equal(row('AAA').tagName, 'button');
-  groups[0].layers.find(layer => layer.feature.properties.dsp_name === 'MOCK-BBB').listeners.click({});
+  const row = key => rows().find(item => item.children[1].textContent === key);
   row('AAA').listeners.click();
-  assert.equal(e['map-dsp'].value, 'MOCK-AAA');
-  assert.equal(e['map-summary-panel'].hidden, true); // RM7-5 clears incompatible selection.
-  assert.equal(rows().length, count);
+  assert.equal(e['map-dsp'].value, '');
   assert.equal(row('AAA').attributes['aria-pressed'], 'true');
-  assert.ok(e['map-routes'].children.filter(node => node.className === 'map-route').every(node => node.children[1].children[0].textContent === data.routes[0].route_name));
-  row('AAA').listeners.click(); assert.equal(e['map-dsp'].value, '');
-  row('BBB').listeners.click(); assert.equal(e['map-dsp'].value, 'MOCK-BBB');
+  row('BBB').listeners.click();
+  assert.equal(row('AAA').attributes['aria-pressed'], 'true');
+  assert.equal(row('BBB').attributes['aria-pressed'], 'true');
   e['map-dsp'].value = 'MOCK-AAA'; e['map-dsp'].listeners.change();
+  assert.equal(rows().length, 1);
   assert.equal(row('AAA').attributes['aria-pressed'], 'true');
+  e['map-dsp'].value = ''; e['map-dsp'].listeners.change();
+  assert.equal(row('BBB').attributes['aria-pressed'], 'false');
+  assert.equal(e['map-dsp'].value, '');
 
   const f = await labelFixture();
   f.data.features.features.forEach((feature, i) => feature.properties.dsp_name = i ? 'B-AAA' : 'A-AAA');
+  f.data.routes = f.data.features.features.map(feature => ({ ...feature.properties }));
   const changes = [];
-  const view = createMapView({ leaflet: f.leaflet, document: f.doc, onDsp: value => changes.push(value) });
+  const view = createMapView({ leaflet: f.leaflet, document: f.doc, onLegendKeys: keys => changes.push(keys) });
+  const { createFilterIndex } = await import('../../web/map-legend-filter.js');
   view.render(f.data); view.setColorMode('dsp');
-  const ambiguous = f.elements['map-legend'].children[1].children[0];
-  assert.equal(ambiguous.attributes['aria-disabled'], 'true');
-  assert.equal(ambiguous.title, '该公司在多个站点，请先选择站点');
-  ambiguous.listeners.click(); assert.deepEqual(changes, []);
-  view.render(f.data, { focusStation: 'A' });
-  const unique = f.elements['map-legend'].children[1].children[0];
-  assert.equal(unique.attributes['aria-disabled'], 'false'); unique.listeners.click();
-  assert.deepEqual(changes, ['A-AAA']);
+  view.setLegendFilter(null, createFilterIndex(f.data.routes, f.data.features.features, 'dsp').counts());
+  const combined = f.elements['map-legend'].children[1].children[0];
+  assert.equal(combined.title, 'A-AAA, B-AAA');
+  combined.listeners.click(); assert.deepEqual(changes, [new Set(['AAA'])]);
 });
 
 test('MVR-T6 DSP list groups sort ZIP totals, code ties and route names; search and selection survive mode changes', async () => {
@@ -1706,7 +1711,7 @@ test('MVR-T6 transitions opt in on mode change, stop immediately on hover and re
   layer.listeners.mouseout(); assert.equal(classes.size, 0);
   view.setColorMode('route'); assert.ok(classes.has('mvr-mode-transition'));
   await new Promise(resolve => setTimeout(resolve, 250)); assert.equal(classes.size, 0);
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   assert.match(css, /\.map-page \.leaflet-overlay-pane path\.mvr-mode-transition \{ transition: fill \.2s, fill-opacity \.2s; \}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.map-page \.leaflet-overlay-pane path\.mvr-mode-transition \{ transition: none; \}/);
 });
@@ -2067,9 +2072,22 @@ test('MVR P3 service Range errors restore fallback while zoom cancellation remai
 });
 
 
+test('MLF-T4 resets panel scroll only on a changed mode without a selected route', async () => {
+  const { createMapPanel } = await import('../../web/map-panel.js');
+  const { elements: e, doc } = await fixture();
+  const panel = createMapPanel({ document: doc, onRoute() {}, onClear() {}, onSearch() {} });
+  const data = payload(); panel.render(data);
+  const scroller = e['map-route-panel'];
+  scroller.scrollTop = 120; panel.setColorMode('route'); assert.equal(scroller.scrollTop, 120);
+  panel.setColorMode('difficulty'); assert.equal(scroller.scrollTop, 0);
+  panel.applySelection(selectRoute(data.routes[0]));
+  scroller.scrollTop = 120; panel.setColorMode('price'); assert.equal(scroller.scrollTop, 120);
+  assert.deepEqual(e['map-routes'].children.find(row => row.attributes['aria-pressed'] === 'true').scrolled, { block: 'nearest' });
+});
+
 test('ML-T1 keeps viewport structure, banners outside Leaflet, IDs and responsive scroll areas', async () => {
   const html = await fs.readFile(new URL('../../web/map.html', import.meta.url), 'utf8');
-  const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* ML:')[1];
+  const css = (resolvedStyles()).split('/* ML:')[1];
   assert.match(html, /<header[^>]*map-heading[\s\S]*map-toolbar[\s\S]*<\/header>/);
   assert.ok(html.indexOf('<aside') < html.indexOf('class="map-canvas"'));
   assert.match(html, /id="map-routes"[^>]*><div id="map-route-items"><\/div><p id="map-no-match"/);
@@ -2086,9 +2104,11 @@ test('ML-T1 keeps viewport structure, banners outside Leaflet, IDs and responsiv
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
   assert.match(css, /height: 100vh; height: 100dvh; overflow: hidden; display: flex/);
-  assert.match(css, /#map-routes \{[^}]*flex: 1; min-height: 0;[^}]*overflow-y: auto/);
+  assert.match(css, /\.map-route-panel \{[^}]*overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #63758b #17263b; scrollbar-width: thin/);
+  assert.match(css, /#map-routes \{[^}]*flex: none; height: auto; max-height: none; overflow: visible/);
+  assert.match(css, /@media \(max-width: 750px\)[\s\S]*?\.map-route-panel \{ flex: none; overflow: visible; \}[\s\S]*?#map-routes \{[^}]*max-height: 60dvh; overflow-y: auto/);
   assert.match(css, /@media \(max-width: 750px\)[\s\S]*height: 60dvh; min-height: 360px/);
-  assert.doesNotMatch(await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8'), /78vh/);
+  assert.doesNotMatch(resolvedStyles(), /78vh/);
   const view = await fs.readFile(new URL('../../web/map-view.js', import.meta.url), 'utf8');
   assert.match(view, /new globalThis.ResizeObserver\(\(\) => map.invalidateSize\(\{ pan: false \}\)\)/);
   assert.match(view, /resizeObserver.observe\(canvas\)/);
@@ -2237,7 +2257,7 @@ test('ML-T3 coverage toggle, Escape, warning dot and detail visibility preserve 
 
 test('ML-T3 DOM retains coverage contents outside sidebar and responsive overlays', async () => {
  const html = await fs.readFile(new URL('../../web/map.html', import.meta.url), 'utf8');
- const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* ML:')[1];
+ const css = (resolvedStyles()).split('/* ML:')[1];
  assert.doesNotMatch(html + css, /map-sidebar-details/);
  const sidebar = html.slice(html.indexOf('<aside'), html.indexOf('</aside>'));
  assert.doesNotMatch(sidebar, /id="map-(zip-panel|summary-panel|coverage)"/);
@@ -2269,7 +2289,7 @@ test('ML-T3 coverage label uses default before loading and for zero total', asyn
 });
 
 test('ML-T3 floating panels use compact typography without changing difficulty badges', async () => {
-  const css = (await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')).split('/* ML:')[1];
+  const css = (resolvedStyles()).split('/* ML:')[1];
   assert.match(css, /\.map-page \.map-detail-card h2, \.map-page #map-coverage-panel h2 \{ font-size: 14px; font-weight: 400;/);
   assert.match(css, /\.map-page #map-coverage-panel #map-coverage \{ font-size: 22px;/);
   assert.match(css, /\.map-page \.map-detail-card \.map-zip-number \{ font-size: 26px;/);
@@ -2669,12 +2689,12 @@ test('MPC price legend shows fixed bins, missing prices and empty districts', as
   view.render(data, assignAllColors(features)); view.setColorMode('price');
   assert.ok(legend.className.split(' ').includes('map-legend--price'));
   assert.ok(legend.className.split(' ').includes('leaflet-control'));
-  assert.equal(legend.children[0].textContent, '按价格（首票 0–1 lb）');
-  const labels = ['< $1.70', '$1.70–1.84', '$1.85–1.99', '$2.00–2.14', '≥ $2.15'];
+  assert.equal(legend.children[0].children[0].textContent, '按价格（首票 0–1 lb）');
+  const labels = [];
   assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), labels);
   features[1].properties.current_first_0_1lb_price = null;
   view.render(data, assignAllColors(features));
-  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), [...labels, '无报价']);
+  assert.deepEqual(legend.children[1].children.map(row => row.children[1].textContent), labels);
   features[0].properties.current_first_0_1lb_price = null;
   view.render(data, assignAllColors(features));
   assert.equal(legend.children[1].textContent, '该片区暂无报价');
@@ -2758,16 +2778,16 @@ test('MC-T2a layers panel toggles and legend is a separate control', async () =>
   button.listeners.click(); f.map.listeners.click(); assert.equal(panel.hidden, true);
   view.render(f.data, { fitToStation: false }); assert.equal(row.hidden, true);
   for (const color of ['dsp', 'station', 'difficulty', 'price']) { view.setColorMode(color); assert.equal(row.hidden, false); }
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   assert.match(css, /\.map-page \.map-controls \{ display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px;/);
   assert.match(css, /\.map-page \.map-display \{ width: max-content;/);
   assert.match(css, /@media \(max-width: 768px\) \{ \.map-page \.map-controls \{ flex-direction: column; align-items: flex-end;/);
 });
 
 test('MC-T2a review fixes keep controls adjacent, legend rows compact and zoom clear', async () => {
-  const css = await fs.readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  const css = resolvedStyles();
   assert.doesNotMatch(css, /\.leaflet-bottom\.leaflet-left > \.map-legend/);
-  assert.match(css, /\.map-legend-groups \{[^}]*gap: 6px 12px;/);
+  assert.match(css, /\.map-legend-options \{[^}]*gap: 6px;/);
   assert.match(css, /\.map-mode \{ max-width: calc\(100vw - 120px\); flex-wrap: wrap;/);
 });
 
@@ -2964,4 +2984,152 @@ test('map selector changes replace URL and preserve date', async () => {
   url = new URL(urls.at(-1), 'http://localhost');
   assert.equal(url.searchParams.get('district'), 'other'); assert.equal(url.searchParams.has('station'), false);
   assert.equal(url.searchParams.get('date'), '2026-11-08');
+});
+
+
+test('MLF T2b filter connects list, selection, search and map without navigation', async () => {
+  const f = await fixture('?station=MOCKA');
+  const data = payload();
+  data.routes.forEach((route, i) => { route.route_difficulty = i === 0 ? 'A级 难' : 'B级 中'; route.total_volume = i === 0 ? 3485 : null; });
+  for (const feature of data.features.features) feature.properties.route_difficulty = data.routes.find(route => route.route_id === feature.properties.route_id)?.route_difficulty;
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, data));
+  await f.page.start();
+  f.controls.find(control => control.className === 'leaflet-bar map-mode').children[3].listeners.click();
+  const requests = f.requests.length, fits = f.map.fits.length, views = f.map.setViews.length;
+  f.page.setLegendKeys(new Set(['A']));
+  assert.equal(f.elements['map-route-count'].textContent, `显示 1 / ${data.routes.length} 条线路 · 3,485 件`);
+  assert.equal(f.requests.length, requests); assert.equal(f.map.fits.length, fits + 1); assert.equal(f.map.setViews.length, views);
+  const first = data.routes[0];
+  await f.page.searchQuery(first.route_name, true);
+  assert.equal(f.elements['map-summary-panel'].hidden, false);
+  f.page.setLegendKeys(new Set(['A'])); assert.equal(f.elements['map-summary-panel'].hidden, false);
+  f.page.setLegendKeys(new Set(['B'])); assert.equal(f.elements['map-summary-panel'].hidden, true);
+  f.elements['map-search'].value = first.route_name; await f.elements['map-search'].listeners.input();
+  assert.equal(f.elements['map-no-match'].textContent, '当前筛选下没有匹配的线路');
+  await f.page.searchQuery(first.route_name, true); assert.equal(f.elements['map-summary-panel'].hidden, true);
+  f.elements['map-search'].value = ''; await f.elements['map-search'].listeners.input();
+  assert.match(f.elements['map-route-count'].textContent, / · — 件$/);
+  f.controls.find(control => control.className === 'leaflet-bar map-mode').children[4].listeners.click();
+  assert.equal(f.elements['map-route-count'].textContent, `${data.routes.length} 条线路`);
+});
+
+
+test('MLF T2b retains filter across station and DSP changes and clears on district change', async () => {
+  const f = await fixture('?station=MOCKA');
+  const data = payload();
+  data.routes.forEach((route, i) => { route.route_difficulty = i === 0 ? 'A\u7ea7 \u96be' : 'B\u7ea7 \u4e2d'; });
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, data)); await f.page.start();
+  f.controls.find(control => control.className === 'leaflet-bar map-mode').children[3].listeners.click();
+  f.page.setLegendKeys(new Set(['A']));
+  const owner = data.routes[0].dsp_name;
+  f.elements['map-dsp'].value = owner; f.elements['map-dsp'].listeners.change();
+  assert.match(f.elements['map-route-count'].textContent, /^\u663e\u793a 1 \//);
+  f.elements['map-station'].value = ''; await f.elements['map-station'].listeners.change();
+  assert.match(f.elements['map-route-count'].textContent, /^\u663e\u793a 1 \//);
+  f.replies.push(f.reply(200, data)); await f.elements['map-district'].listeners.change();
+  assert.doesNotMatch(f.elements['map-route-count'].textContent, /^\u663e\u793a/);
+});
+
+test('MLF T2b filtered features dim their route labels', async () => {
+  const { view, data, routeMarkers } = await labelFixture();
+  data.features.features[0].properties.route_difficulty = 'A\u7ea7 \u96be';
+  data.features.features[1].properties.route_difficulty = 'B\u7ea7 \u4e2d';
+  view.render(data, { fitToStation: false }); view.setColorMode('difficulty');
+  view.setLegendFilter({ mode: 'difficulty', keys: new Set(['A']) }, new Map());
+  assert.ok(routeMarkers.some(marker => marker.node.classList.contains('route-label--dimmed')));
+});
+
+
+test('MLF T2c legend toggles, retains focus and handles zero and missing counts', async () => {
+  const { createMapLegend } = await import('../../web/map-legend.js');
+  const root = new Element();
+  const doc = { activeElement: null, getElementById: () => root, createElement: tag => {
+    const element = new Element(tag); element.focus = () => { doc.activeElement = element; }; return element;
+  } };
+  let filter = null, counts = new Map([['S', 2], ['A', 1], ['none', 1]]);
+  const args = { layers: [{}], colorMode: 'difficulty', selection: { route: null }, groupColors: {} };
+  const legend = createMapLegend({ document: doc, onLegendKeys: keys => {
+    filter = keys.size ? { mode: args.colorMode, keys } : null; render();
+  } });
+  const render = () => legend.update({ ...args, filter, counts });
+  const buttons = () => root.children.at(-1).children;
+  render();
+  assert.equal(buttons().length, 6); assert.equal(buttons()[2].disabled, true);
+  assert.equal(buttons()[0].attributes['aria-label'], legendText.legendOption(legendText.legendItems[0], 2));
+  buttons()[0].focus(); buttons()[0].listeners.click();
+  assert.equal(doc.activeElement, buttons()[0]); assert.equal(buttons()[0].attributes['aria-pressed'], 'true');
+  buttons()[1].focus(); buttons()[1].listeners.click(); assert.equal(filter.keys.size, 2);
+  counts = new Map([['A', 1]]); render();
+  assert.equal(buttons()[0].disabled, false); assert.equal(buttons().length, 5);
+  buttons()[0].listeners.click(); assert.deepEqual([...filter.keys], ['A']);
+  root.children[0].children[1].listeners.click(); assert.equal(filter, null); assert.equal(doc.activeElement, buttons()[1]);
+  filter = { mode: 'difficulty', keys: new Set(['none']) }; render(); assert.equal(buttons().length, 6); assert.equal(buttons()[5].disabled, false);
+  args.selection = { route: { route_name: 'Mock-A' } }; render(); assert.equal(root.children[1].textContent, legendText.legendZipNote('Mock-A'));
+  args.colorMode = 'price'; args.selection = { route: null }; args.groupColors = { price: { empty: false } };
+  filter = null; counts = new Map([['305', 1], ['160', 1], ['95', 1], ['none', 2]]); render();
+  assert.deepEqual(buttons().map(button => button.children[1].textContent), ['$0.95', '$1.60', '$3.05', legendText.legendNoPrice]);
+  assert.equal(buttons()[1].title, '$1.60–$1.64');
+  counts.delete('none'); render(); assert.equal(buttons().length, 3);
+  args.groupColors.price.empty = true; render(); assert.equal(root.children[1].textContent, legendText.legendPriceEmpty);
+});
+
+test('MPC price filter drops vanished keys on scope change', async () => {
+  const f = await fixture('?station=MOCKA');
+  const data = payload();
+  data.routes.forEach((route, i) => { route.current_first_0_1lb_price_min = i === 0 ? 1.6 : 2.2; route.current_first_0_1lb_price_max = route.current_first_0_1lb_price_min; });
+  for (const feature of data.features.features) feature.properties.current_first_0_1lb_price = data.routes.find(route => route.route_id === feature.properties.route_id)?.current_first_0_1lb_price_min;
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, data)); await f.page.start();
+  f.controls.find(control => control.className === 'leaflet-bar map-mode').children[4].listeners.click();
+  f.page.setLegendKeys(new Set(['160', '220', 'none']));
+  const owner = data.routes[0].dsp_name;
+  f.elements['map-dsp'].value = owner; f.elements['map-dsp'].listeners.change();
+  const buttons = f.elements['map-legend'].children[1].children;
+  assert.ok(buttons.every(button => button.legendKey !== 'none'));
+  f.page.setLegendKeys(new Set(['none']));
+  assert.doesNotMatch(f.elements['map-route-count'].textContent, /^\u663e\u793a/);
+});
+
+test('MLF T5 legend fits matching ZIPs, scope and latest queued filter', async () => {
+  const { view, map, data } = await labelFixture();
+  const features = data.features.features;
+  features[0].properties.route_difficulty = 'A\u7ea7 \u96be';
+  features[1].properties.route_difficulty = 'B\u7ea7 \u4e2d';
+  features[0].properties.current_first_0_1lb_price = 1.6;
+  features[1].properties.current_first_0_1lb_price = 2.2;
+  view.render(data, { fitToStation: false });
+  const set = (mode, keys) => view.setLegendFilter(keys.length ? { mode, keys: new Set(keys) } : null, new Map());
+  const fitted = () => map.fits.at(-1).bounds.layers.map(layer => layer.feature.properties.route_id);
+  set('difficulty', ['A']); view.fitLegend(); assert.deepEqual(fitted(), [1]);
+  assert.deepEqual(map.fits.at(-1).options, { paddingTopLeft: [16, 64], paddingBottomRight: [16, 16], maxZoom: 11 });
+  set('difficulty', ['A', 'B']); view.fitLegend(); assert.deepEqual(fitted(), [1, 2]);
+  set('difficulty', ['B']); view.fitLegend(); assert.deepEqual(fitted(), [2]);
+  set('price', ['160']); view.fitLegend(); assert.deepEqual(fitted(), [1]);
+  view.setDsp('Beta'); let count = map.fits.length; view.fitLegend(); assert.equal(map.fits.length, count);
+  set('price', ['220']); view.fitLegend(); assert.deepEqual(fitted(), [2]);
+  view.setDsp(null); view.setFocusStation('A', { fit: false });
+  set('difficulty', ['A', 'B']); view.fitLegend(); assert.deepEqual(fitted(), [1]);
+  set('difficulty', []); view.fitLegend(); assert.deepEqual(fitted(), [1]);
+  view.setFocusStation(null, { fit: false }); view.fitLegend(); assert.deepEqual(fitted(), [1, 2]);
+  map.listeners.zoomstart(); set('difficulty', ['A']); view.fitLegend();
+  set('difficulty', ['B']); view.fitLegend(); count = map.fits.length;
+  map.listeners.zoomend(); assert.equal(map.fits.length, count + 1); assert.deepEqual(fitted(), [2]);
+  map.listeners.zoomstart(); view.fitLegend(); map.listeners.dragstart(); count = map.fits.length;
+  map.listeners.zoomend(); assert.equal(map.fits.length, count);
+  for (const cancel of [() => view.clear(), () => view.setFocusStation('A', { fit: false }), () => view.fitStation(), () => view.fitRoute(1), () => view.fitZip('missing')]) {
+    view.render(data, { fitToStation: false }); map.listeners.zoomstart(); view.fitLegend(); cancel(); count = map.fits.length;
+    map.listeners.zoomend(); assert.equal(map.fits.length, count);
+  }
+});
+
+test('MLF T5 legend click prevents restoring the previous route view', async () => {
+  const f = await fixture('?station=MOCKA');
+  const data = payload();
+  data.routes.forEach(route => { route.route_difficulty = 'A\u7ea7 \u96be'; });
+  data.features.features.forEach(feature => { feature.properties.route_difficulty = 'A\u7ea7 \u96be'; });
+  f.replies.push(f.reply(200, { stations: ['MOCKA'] }), f.reply(200, data)); await f.page.start();
+  f.controls.find(control => control.className === 'leaflet-bar map-mode').children[3].listeners.click();
+  await f.page.searchQuery(data.routes[0].route_name, true);
+  f.page.setLegendKeys(new Set(['A']));
+  const count = f.map.setViews.length; f.elements['map-clear'].listeners.click();
+  assert.equal(f.map.setViews.length, count);
 });

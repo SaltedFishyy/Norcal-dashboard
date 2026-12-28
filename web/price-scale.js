@@ -1,20 +1,22 @@
-export const PRICE_RAMP = Object.freeze(['#a5e0d8', '#56bdb2', '#1f938b', '#0d6665', '#083b40']);
+export const PRICE_RAMP = Object.freeze(['#ffffcc', '#ffeda1', '#fed977', '#fec25d', '#fea948', '#fd913e', '#fd7836', '#fc5c2e', '#f64026', '#e8241f', '#d40f20', '#bd0026', '#a10025', '#860023', '#6b0022']);
 export const PRICE_COLORS = Object.freeze({ none: '#9ca3af' });
-const labels = ['< $1.70', '$1.70–1.84', '$1.85–1.99', '$2.00–2.14', '≥ $2.15'];
 export const priceCents = value => typeof value === 'number' && Number.isFinite(value)
   ? Math.round(value * 100) : null;
-export function priceBin(value, scale) {
+export function priceStep(value) {
   const cents = priceCents(value);
-  if (cents === null || !scale || scale.empty) return null;
-  return cents < 170 ? 0 : cents < 185 ? 1 : cents < 200 ? 2 : cents < 215 ? 3 : 4;
+  return cents === null ? null : Math.floor(cents / 5) * 5;
 }
 export function priceScale(features) {
   return Object.freeze({ empty: !features.some(f => priceCents(f?.properties?.current_first_0_1lb_price) !== null) });
 }
 export function priceColor(value, scale) {
-  const index = priceBin(value, scale);
-  return index === null ? PRICE_COLORS.none : PRICE_RAMP[index];
+  const step = priceStep(value);
+  return step === null || !scale || scale.empty ? PRICE_COLORS.none : PRICE_RAMP[(Math.max(155, Math.min(225, step)) - 155) / 5];
 }
-export function priceLegend(scale) {
-  return scale ? PRICE_RAMP.map((color, index) => ({ index, color, label: labels[index] })) : [];
+export function priceLegend(steps) {
+  const format = cents => `$${(cents / 100).toFixed(2)}`;
+  return [...new Set(steps)].sort((a, b) => a - b).map(step => ({
+    key: String(step), color: priceColor(step / 100, { empty: false }),
+    label: format(step), title: `${format(step)}–${format(step + 4)}`,
+  }));
 }

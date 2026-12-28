@@ -1,11 +1,11 @@
 import { loadBasemapLayers } from './basemap-layers.js';
 export { BASEMAP_FLAVOR, SERVICE_BOUNDS, serviceTile, basemaps } from './basemap-layers.js';
-import { palette } from './route-colors.js';
-import { difficultyColor } from './difficulty.js';
-import { PRICE_COLORS, priceCents, priceLegend } from './price-scale.js';
+import { matchesFeature } from './map-legend-filter.js';
+import { createMapLegend } from './map-legend.js';
 import { formatPrice, formatNumber, zipVolume, decorateVolume } from './format.js';
-import { modeColor, dspColorKey, polygonDifficulty, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, POLYGON_STYLE, FILL_SCALE, parseFillScale, snapFillScale, scaleFill } from './map-state.js';
+import { modeColor, polygonDifficulty, polygonStyle, clearSelection, uncoveredZipStyle, selectionOutlineStyles, hoverStyle, routeLabelAnchors, zipLabelAnchors, FILL_SCALE, parseFillScale, snapFillScale, scaleFill } from './map-state.js';
 import { routeDifficultyText, mapText as t } from './map-text.js';
+import { tr } from './i18n.js';
 
 export const MAP_RENDER = Object.freeze({
   svgPadding: 1,
@@ -20,6 +20,7 @@ export const ROUTE_LABEL = Object.freeze({ sameRouteDistance: 160, widthPadding:
   ]) });
 
 export const ZIP_FIT_MAX_ZOOM = 13;
+export const LEGEND_FIT_MAX_ZOOM = 11;
 
 export const ZIP_LABEL = Object.freeze({ minZoom: 10, characterWidth: 7.5, height: 18, padding: 3 });
 
@@ -47,7 +48,7 @@ export function zipDetails(doc, properties, selection = clearSelection(), colorM
 }
 
 export function createMapView({ leaflet: L, protomaps, document: doc, fetch: request,
-  onZip, onClear, onBasemapError, onColorMode, onDsp, storage = () => doc.defaultView?.localStorage }) {
+  onZip, onClear, onBasemapError, onColorMode, onLegendKeys, storage = () => doc.defaultView?.localStorage }) {
   const map = L.map(doc.getElementById('route-map'), { attributionControl: true, zoomControl: false, minZoom: 3, maxZoom: 16 });
   // Header wrapping can resize the canvas without a window resize event.
   const canvas = doc.getElementById('route-map').parentElement;
@@ -55,7 +56,16 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     const resizeObserver = new globalThis.ResizeObserver(() => map.invalidateSize({ pan: false }));
     resizeObserver.observe(canvas);
   }
-  L.control.zoom({ zoomInTitle: t.zoomIn, zoomOutTitle: t.zoomOut }).addTo(map);
+  const relabel = [];
+  const zoomControl = L.control.zoom({ zoomInTitle: t.zoomIn, zoomOutTitle: t.zoomOut });
+  zoomControl.addTo(map);
+  relabel.push(() => {
+    const container = zoomControl.getContainer?.();
+    for (const [selector, label] of [['.leaflet-control-zoom-in', t.zoomIn], ['.leaflet-control-zoom-out', t.zoomOut]]) {
+      const button = container?.querySelector(selector);
+      if (button) { button.title = label; button.setAttribute('aria-label', label); }
+    }
+  });
   map.attributionControl.addAttribution('Boundaries: US Census 2020 ZCTA');
   map.setView([37.5, -122], 8);
   // Keep outlines above all operational fills without intercepting hover, click or touch.
@@ -92,6 +102,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   const zipToggle = doc.createElement('label'), zipCheckbox = doc.createElement('input'), zipCaption = doc.createElement('span');
   zipToggle.className = 'map-display-option'; zipCheckbox.type = 'checkbox'; zipCheckbox.checked = zipEnabled;
   zipCaption.textContent = t.showZipLabels; zipToggle.append(zipCheckbox, zipCaption);
+  relabel.push(() => { labelCaption.textContent = t.showRouteLabels; zipCaption.textContent = t.showZipLabels; });
   const syncZipVisibility = () => zipPane.classList[zipEnabled ? 'remove' : 'add']('zip-labels--disabled');
   syncZipVisibility();
   zipCheckbox.addEventListener('change', () => {
@@ -108,6 +119,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   fillInput.type = 'range'; fillInput.min = String(FILL_SCALE.min); fillInput.max = String(FILL_SCALE.max);
   fillInput.step = String(FILL_SCALE.step); fillInput.value = String(fillPercent);
   fillInput.setAttribute('aria-label', t.fillOpacity); fillOutput.textContent = `${fillPercent}%`;
+  relabel.push(() => { fillCaption.textContent = t.fillOpacity; fillInput.setAttribute('aria-label', t.fillOpacity); });
   const fillTick = doc.createElement('span'); fillTick.className = 'map-display-fill-tick';
   fillTick.setAttribute('aria-hidden', 'true');
   fillRow.append(fillCaption, fillInput, fillOutput, fillTick);
@@ -133,12 +145,12 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     fillDragging = false;
     try { storage()?.setItem(fillKey, String(fillPercent)); } catch { /* Keep the in-memory preference. */ }
   });
-  let zooming = false, dragging = false, labelTier = null;
+  let zooming = false, dragging = false, labelTier = null, pendingLegendFit = false;
   const renderer = L.svg({ padding: MAP_RENDER.svgPadding });
   const outlineRenderer = L.svg({ pane: 'selection-outline', padding: MAP_RENDER.svgPadding });
   const outlines = [];
   let polygons, highlight, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null;
-  let routeDetails = new Map(), routeColors, groupColors;
+  let routeDetails = new Map(), routeColors, groupColors, legendFilter = null, legendCounts = new Map();
   const highlightLayers = [];
   const layers = [], allLayers = [];
   const hoveredLayers = new Set();
@@ -153,19 +165,34 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     return { paddingTopLeft: [16, 16], paddingBottomRight: [width > 0 ? width + 32 : 16, 16] };
   };
   const fitStation = () => {
+    pendingLegendFit = false;
     const targets = focusStation ? layers.filter(layer => layer.feature.properties.station === focusStation) : layers;
     if (targets.length) fit(L.featureGroup(targets).getBounds());
   };
   const fitRoute = routeId => {
+    pendingLegendFit = false;
     const routeLayers = layers.filter(layer => layer.feature.properties.route_id === routeId);
     if (routeLayers.length) fit(L.featureGroup(routeLayers).getBounds(), selectionFitOptions());
   };
   const fitZip = target => {
+    pendingLegendFit = false;
     const options = { ...selectionFitOptions(), maxZoom: ZIP_FIT_MAX_ZOOM };
     if (typeof target === 'string') {
       const layer = layers.find(layer => layer.feature.properties.postal_code === target);
       if (layer) fit(layer.getBounds(), options);
     } else if (target) fit(L.geoJSON({ type: 'Feature', properties: {}, geometry: target }).getBounds(), options);
+  };
+  const fitLegend = () => {
+    if (zooming) { pendingLegendFit = true; return; }
+    pendingLegendFit = false;
+    if (!legendFilter || !legendFilter.keys.size) { fitStation(); return; }
+    const targets = layers.filter(layer => {
+      const properties = layer.feature.properties;
+      return (focusStation === null || properties.station === focusStation)
+        && (dsp === null || properties.dsp_name === dsp) && matchesFeature(properties, legendFilter);
+    });
+    if (targets.length) fit(L.featureGroup(targets).getBounds(),
+      { ...selectionFitOptions(), paddingTopLeft: [16, 64], maxZoom: LEGEND_FIT_MAX_ZOOM });
   };
   let fitButton;
   const control = L.control({ position: 'topleft' });
@@ -178,6 +205,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     path.setAttribute('d', 'M12 2v5 M12 17v5 M2 12h5 M17 12h5 M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0');
     icon.append(path); button.append(icon);
     button.addEventListener('click', fitStation); container.append(button);
+    relabel.push(() => { const label = focusStation ? t.fit : tr('\u5b9a\u4f4d\u7247\u533a', 'Locate District'); button.title = label; button.setAttribute('aria-label', label); });
     L.DomEvent.disableClickPropagation(container); return container;
   };
   control.addTo(map);
@@ -187,6 +215,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   panel.className = 'map-display'; panel.id = 'map-display-panel'; panel.hidden = true; title.textContent = t.displayPanel;
   panel.append(title, labelToggle, zipToggle, fillRow);
   layersButton.type = 'button'; layersButton.className = 'map-layers-button'; layersButton.textContent = t.layers;
+  relabel.push(() => { title.textContent = t.displayPanel; layersButton.textContent = t.layers; });
   layersButton.setAttribute('aria-controls', 'map-display-panel'); layersButton.setAttribute('aria-expanded', 'false');
   const setPanelOpen = open => { panel.hidden = !open; layersButton.setAttribute('aria-expanded', String(open)); };
   layersButton.addEventListener('click', () => setPanelOpen(panel.hidden));
@@ -199,8 +228,10 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   modeControl.onAdd = () => {
     const container = doc.createElement('div'); container.className = 'leaflet-bar map-mode';
     container.setAttribute('role', 'group'); container.setAttribute('aria-label', t.colorMode);
-    for (const [mode, label] of [['route', t.byRoute], ['dsp', t.byDsp], ['station', t.byStation], ['difficulty', t.byDifficulty], ['price', t.byPrice]]) {
-      const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
+    relabel.push(() => container.setAttribute('aria-label', t.colorMode));
+    for (const [mode, key] of [['route', 'byRoute'], ['dsp', 'byDsp'], ['station', 'byStation'], ['difficulty', 'byDifficulty'], ['price', 'byPrice']]) {
+      const button = doc.createElement('button'); button.type = 'button'; button.textContent = t[key];
+      relabel.push(() => { button.textContent = t[key]; });
       button.setAttribute('aria-pressed', String(mode === colorMode));
       button.addEventListener('click', () => onColorMode(mode));
       modeButtons.push({ mode, button }); container.append(button);
@@ -211,101 +242,14 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     return container;
   };
   modeControl.addTo(map);
-  const legend = doc.getElementById('map-legend') || doc.createElement('div'), legendTitle = doc.createElement('strong');
-  legend.className = 'map-legend'; legend.hidden = true; legend.append(legendTitle);
-  const legendStates = [];
-  function updateLegendFills() {
-    for (const { swatch, rgb, opacity } of legendStates) swatch.style.backgroundColor = `rgba(${rgb.join(', ')}, ${Math.min(1, opacity * fillPercent / 100)})`;
-  }
-  function updateLegend() {
-    legendStates.length = 0;
-    legend.hidden = layers.length === 0 || colorMode === 'route';
-    legend.classList.toggle('map-legend--price', colorMode === 'price');
-    legend.replaceChildren(legendTitle);
-    if (colorMode === 'price') {
-      legendTitle.textContent = t.legendPrice;
-      const scale = groupColors?.price;
-      if (!scale || scale.empty) {
-        const message = doc.createElement('div'); message.textContent = t.legendPriceEmpty; legend.append(message);
-      } else {
-        const items = priceLegend(scale);
-        const grid = doc.createElement('div'); grid.className = 'map-legend-price'; legend.append(grid);
-        if (layers.some(layer => priceCents(layer.feature.properties.current_first_0_1lb_price) === null))
-          items.push({ color: PRICE_COLORS.none, label: t.legendNoPrice });
-        for (const item of items) {
-          const row = doc.createElement('div'), swatch = doc.createElement('span'), label = doc.createElement('span');
-          swatch.className = 'map-swatch'; swatch.style.backgroundColor = item.color;
-          label.textContent = item.label; row.append(swatch, label); grid.append(row);
-        }
-      }
-      return;
-    }
-    if (colorMode === 'difficulty') {
-      legendTitle.textContent = selection.route ? t.legendZip(selection.route.route_name) : t.legendRoute;
-      ['S', 'A', 'B', 'C', 'D', null].forEach((level, index) => {
-        const row = doc.createElement('div'), swatch = doc.createElement('span'), label = doc.createElement('span');
-        swatch.className = 'map-swatch'; swatch.style.backgroundColor = difficultyColor(level);
-        label.textContent = t.legendItems[index]; row.append(swatch, label); legend.append(row);
-      });
-      return;
-    }
-    if (colorMode === 'dsp' || colorMode === 'station') {
-      legendTitle.textContent = colorMode === 'dsp' ? t.byDsp : t.byStation;
-      const groups = new Map();
-      for (const { feature: { properties: p } } of layers) {
-        if ((focusStation !== null && p.station !== focusStation) || (colorMode !== 'dsp' && dsp !== null && p.dsp_name !== dsp)) continue;
-        const key = colorMode === 'dsp' ? dspColorKey(p.dsp_name) : p.station;
-        if (!groups.has(key)) groups.set(key, { p, zips: new Set(), names: new Set() });
-        const group = groups.get(key); group.zips.add(p.postal_code);
-        if (p.dsp_name) group.names.add(p.dsp_name);
-      }
-      const list = doc.createElement('section'); list.className = 'map-legend-groups';
-      for (const [key, group] of [...groups].sort((a, b) => b[1].zips.size - a[1].zips.size
-        || String(a[0]).localeCompare(String(b[0])))) {
-        const row = doc.createElement(colorMode === 'dsp' ? 'button' : 'div'), swatch = doc.createElement('span'), label = doc.createElement('span');
-        swatch.className = 'map-swatch'; swatch.style.backgroundColor = modeColor(group.p, colorMode, routeColors, groupColors);
-        label.textContent = t.legendGroupCount(key ?? t.unassignedDsp, group.zips.size);
-        if (colorMode === 'dsp') {
-          const enabled = group.names.size === 1;
-          const name = [...group.names][0];
-          row.type = 'button';
-          row.setAttribute('aria-disabled', String(!enabled));
-          row.setAttribute('aria-pressed', String(dsp !== null && group.names.has(dsp)));
-          row.title = group.names.size > 1 ? t.legendDspAmbiguous : name || t.unassignedDsp;
-          row.addEventListener('click', () => { if (enabled) onDsp?.(dsp === name ? null : name); });
-        }
-        row.append(swatch, label); list.append(row);
-      }
-      legend.append(list); return;
-    }
-    legendTitle.textContent = t.byRoute;
-    // Count mapped routes independently of sidebar search and the current selection.
-    const routes = new Set(layers.map(layer => layer.feature.properties)
-      .filter(p => (focusStation === null || p.station === focusStation) && (dsp === null || p.dsp_name === dsp))
-      .map(p => p.route_id));
-    const summary = doc.createElement('div');
-    summary.textContent = t.legendRouteCount(routes.size); legend.append(summary);
-    const other = focusStation === null ? 'dimmed' : 'outside';
-    ['selectedRoute', 'focused', other].forEach((state, index) => {
-      const row = doc.createElement('div'), sample = doc.createElement('span'), swatch = doc.createElement('span'), label = doc.createElement('span');
-      const style = POLYGON_STYLE[state];
-      sample.className = 'map-legend-sample';
-      row.className = 'map-legend-state'; swatch.className = 'map-swatch';
-      // Separate fill and stroke alpha, as Leaflet does for the operational polygons.
-      const fillRgb = palette[0].slice(1).match(/../g).map(value => parseInt(value, 16));
-      legendStates.push({ swatch, rgb: fillRgb, opacity: style.fillOpacity });
-      updateLegendFills();
-      const rgb = style.color.slice(1).match(/../g).map(value => parseInt(value, 16));
-      swatch.style.border = `${style.weight}px solid rgba(${rgb.join(', ')}, ${style.opacity})`;
-      sample.append(swatch);
-      label.textContent = t.legendRouteStates[index]; row.append(sample, label); legend.append(row);
-    });
-  }
+  const legend = createMapLegend({ document: doc, onLegendKeys });
+  const updateLegend = () => legend.update({ layers: layers.map(layer => layer.feature.properties),
+    routes: [...routeDetails.values()], colorMode, selection, focusStation, dsp, routeColors, groupColors, fillPercent, filter: legendFilter, counts: legendCounts });
   const tooltip = properties => zipDetails(doc, properties, selection, colorMode, routeDetails.get(properties.route_id), modeColor(properties, colorMode, routeColors, groupColors, selection));
   function labelPriority(label) {
     if (selection.route?.route_id === label.anchor.route_id) return 0;
     const outside = p => focusStation !== null && p.station !== focusStation;
-    const faded = p => selection.route !== null || outside(p) || (dsp !== null && p.dsp_name !== dsp);
+    const faded = p => selection.route !== null || outside(p) || (dsp !== null && p.dsp_name !== dsp) || !matchesFeature(p, legendFilter);
     if (label.members.every(outside)) return 4;
     if (label.members.some(p => !faded(p))) return 1;
     return label.members.every(faded) ? 3 : 2;
@@ -420,10 +364,10 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
       },
     };
   }
-  map.on('dragstart', () => { dragging = true; clearInteraction(); });
+  map.on('dragstart', () => { pendingLegendFit = false; dragging = true; clearInteraction(); });
   map.on('dragend', () => { dragging = false; });
   map.on('zoomstart', () => { zooming = true; clearInteraction(); });
-  map.on('zoomend', () => { zooming = false; layoutRouteLabels(); });
+  map.on('zoomend', () => { zooming = false; layoutRouteLabels(); if (pendingLegendFit) fitLegend(); });
   map.on('moveend', layoutRouteLabels);
   // Warehouses load asynchronously; react to their DOM arrival without importing the warehouse module.
   const Observer = doc.defaultView?.MutationObserver;
@@ -436,12 +380,12 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   }
   function scaledLayerStyle(layer) {
     const base = highlightLayers.includes(layer) && selection.zip?.status === 'uncovered'
-      ? uncoveredZipStyle() : polygonStyle(layer.feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors);
+      ? uncoveredZipStyle() : polygonStyle(layer.feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors, legendFilter);
     return scaleFill(hoveredLayers.has(layer) ? hoverStyle(base) : base, fillPercent / 100);
   }
   function refreshFillStyles() {
     [...layers, ...highlightLayers].forEach(layer => layer.setStyle(scaledLayerStyle(layer)));
-    updateLegendFills();
+    legend.updateFills(fillPercent);
   }
   function refreshStyles() {
     refreshFillStyles();
@@ -475,7 +419,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
       const properties = { ...feature?.properties, ...zip, route_id: selection.route?.route_id ?? feature?.properties.route_id };
       highlight = L.geoJSON({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry, properties }] }, {
         renderer,
-        style: () => scaleFill(zip.status === 'uncovered' ? uncoveredZipStyle() : polygonStyle(properties, selection, colorMode, focusStation, dsp, routeColors, groupColors), fillPercent / 100),
+        style: () => scaleFill(zip.status === 'uncovered' ? uncoveredZipStyle() : polygonStyle(properties, selection, colorMode, focusStation, dsp, routeColors, groupColors, legendFilter), fillPercent / 100),
         onEachFeature(_, layer) {
           highlightLayers.push(layer);
           layer.options.bubblingMouseEvents = false;
@@ -510,6 +454,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     if (geometry) draw([{ type: 'Feature', geometry, properties: {} }], { zip: true, uncovered: zip.status === 'uncovered' });
   }
   function clear() {
+    pendingLegendFit = false;
     hoveredLayers.clear();
     blockedTooltips.clear();
     clearRouteLabels();
@@ -523,11 +468,11 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
   function render(data, { fitToStation = true, focusStation: focus = null, routeColors: colors, groupColors: groups } = {}) {
     routeColors = colors; groupColors = groups;
     clear();
-    focusStation = focus; fitButton.setAttribute('aria-label', focus ? t.fit : '定位片区'); fitButton.title = focus ? t.fit : '定位片区';
+    focusStation = focus; fitButton.setAttribute('aria-label', focus ? t.fit : tr('定位片区', 'Locate District')); fitButton.title = focus ? t.fit : tr('定位片区', 'Locate District');
     routeDetails = new Map(data.routes.map(route => [route.route_id, route]));
     polygons = L.geoJSON(data.features, {
       renderer,
-      style: feature => scaleFill(polygonStyle(feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors), fillPercent / 100),
+      style: feature => scaleFill(polygonStyle(feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors, legendFilter), fillPercent / 100),
       onEachFeature(feature, layer) {
         allLayers.push(layer);
         layer.bindTooltip(() => tooltip(feature.properties), { direction: 'auto', sticky: true });
@@ -540,7 +485,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
             if (dragging || zooming) return;
             hoveredLayers.add(layer);
             layer.getElement?.()?.classList.remove('mvr-mode-transition');
-            const style = polygonStyle(feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors);
+            const style = polygonStyle(feature.properties, selection, colorMode, focusStation, dsp, routeColors, groupColors, legendFilter);
             layer.setStyle(scaleFill(hoverStyle(style), fillPercent / 100));
           },
           mouseout: () => clearHover(layer),
@@ -575,6 +520,7 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     if (zipEnabled) buildZipLabels();
   }
   function setFocusStation(station, { fit = true } = {}) {
+    pendingLegendFit = false;
     clearInteraction();
     hoveredLayers.clear(); blockedTooltips.clear();
     clearOutlines();
@@ -583,13 +529,14 @@ export function createMapView({ leaflet: L, protomaps, document: doc, fetch: req
     selection = clearSelection(station);
     focusStation = station;
     updateStationLayers();
-    fitButton.setAttribute('aria-label', station ? t.fit : '\u5b9a\u4f4d\u7247\u533a');
-    fitButton.title = station ? t.fit : '\u5b9a\u4f4d\u7247\u533a';
+    fitButton.setAttribute('aria-label', station ? t.fit : tr('\u5b9a\u4f4d\u7247\u533a', 'Locate District'));
+    fitButton.title = station ? t.fit : tr('\u5b9a\u4f4d\u7247\u533a', 'Locate District');
     refreshStyles();
     if (fit) fitStation();
   }
+  function setLegendFilter(filter, counts) { legendFilter = filter; legendCounts = counts; refreshStyles(); }
   function setDsp(value) { if (dsp === value) return; dsp = value; refreshStyles(); }
-  return { map, render, clear, setFocusStation, applySelection, fitStation, fitRoute, fitZip,
+  return { map, render, clear, setFocusStation, applySelection, fitStation, fitRoute, fitZip, fitLegend,
     loadBasemaps: () => loadBasemapLayers({ protomaps, map, request, onBasemapError, grid: MAP_RENDER.basemapGrid }),
-    setColorMode, setDsp };
+    setColorMode, setDsp, setLegendFilter, refreshLanguage() { relabel.forEach(fn => fn()); updateLegend(); allLayers.forEach(layer => layer.closeTooltip?.()); highlightLayers.forEach(layer => layer.closeTooltip?.()); } };
 }

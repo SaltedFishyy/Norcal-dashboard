@@ -1,4 +1,6 @@
+import { pacificDate, pacificYear } from './date-view.js';
 import { difficultyLevel } from './difficulty.js';
+import { tr, onLanguageChange } from './i18n.js';
 
 export function compareRouteName(a, b) {
   const valid = value => typeof value === 'string' && value.trim() !== '';
@@ -22,18 +24,18 @@ export function sortRows(rows, sort) {
   }).map(item => item.row);
 }
 
-export const PRODUCT_NAME = '美西运营看板';
+export let PRODUCT_NAME = tr('美西运营看板', 'West Region Ops Dashboard');
 
 export function appendTechnical(container, technical) {
   if (!technical) return;
   const doc = container.ownerDocument || document;
   const details = doc.createElement('details'), summary = doc.createElement('summary'), code = doc.createElement('code');
-  details.className = 'technical-info'; summary.textContent = '技术信息'; code.textContent = technical;
+  details.className = 'technical-info'; summary.textContent = tr('技术信息', 'Technical information'); code.textContent = technical;
   details.append(summary, code); container.append(details);
 }
 
 // Lightweight user-facing text shared by the profile page and detail panel.
-export const profileText = {
+const zhProfileText = {
   loading: '加载中…', networkError: '无法连接本地服务器。',
   empty: '该站点还没有数据，请联系管理员更新。',
   emptyTechnical: 'npm run dms:scrape',
@@ -52,6 +54,31 @@ export const profileText = {
   detailError: () => '无法加载线路详情，请稍后重试。',
   detailNetworkError: '无法连接本地服务器，请稍后重试。',
 };
+const enProfileText = {
+  loading: 'Loading…', networkError: 'Unable to connect to the local server.',
+  empty: 'This station has no data yet. Please contact an administrator to update it.',
+  emptyTechnical: 'npm run dms:scrape',
+  noMatchingRoutes: 'No matching routes', noSearchMatches: 'No matching routes, DSPs or ZIPs',
+  loadError: () => 'Unable to load route profiles. Please try again later.',
+  volume: 'Total Volume', pph: 'PPH', firstMile: 'First-Mile Distance (mi)',
+  manualDifficulty: 'Manual Difficulty', profileUpdated: 'Route data updated', detailUpdated: 'ZIP details updated',
+  zipDifficulty: 'ZIP Difficulty', experiencedPph: 'Experienced PPH', pickupDaily: 'Total Volume',
+  zipTable: 'ZIP Profile Table', firstPrice: 'First Parcel Price', currentQuote: 'Current Quote', recentTrend: '30-Day Trend',
+  zipCaption: 'ZIP profiles sorted by Total Volume descending, then ZIP ascending',
+  noDetail: 'No details available for this route', scrapeHint: 'ZIP details have not been collected. Please contact an administrator to update them.',
+  scrapeHintTechnical: station => `npm run dms:scrape-route-details -- --station ${station || 'SFO01'}`,
+  detailError: () => 'Unable to load route details. Please try again later.',
+  detailNetworkError: 'Unable to connect to the local server. Please try again later.',
+};
+const zhVolumeSourceTitles = { mixed: '部分邮编日报中没有，用 DMS 领件量补足', dms: '日报不可用，显示 DMS 领件量' };
+const enVolumeSourceTitles = { mixed: 'Some ZIPs are missing from the daily report; Pickup Volume (DMS) fills the gaps', dms: 'Daily report unavailable; showing Pickup Volume (DMS)' };
+export let profileText = tr(zhProfileText, enProfileText);
+export let volumeSourceTitles = tr(zhVolumeSourceTitles, enVolumeSourceTitles);
+onLanguageChange(() => {
+  PRODUCT_NAME = tr('美西运营看板', 'West Region Ops Dashboard');
+  profileText = tr(zhProfileText, enProfileText);
+  volumeSourceTitles = tr(zhVolumeSourceTitles, enVolumeSourceTitles);
+});
 
 export function formatValue(value) {
   return value === null || value === undefined || value === '' ? '—' : String(value);
@@ -104,6 +131,19 @@ export function formatUpdated(value) {
   return `${fields.year}-${fields.month}-${fields.day} ${fields.hour}:${fields.minute} ${fields.timeZoneName}`;
 }
 
+// Compact Pacific timestamps for the top bars; other displays keep formatUpdated.
+export function formatTopUpdated(values, nowYear = pacificYear()) {
+  const times = (Array.isArray(values) ? values : [values]).filter(v => typeof v === 'string' && v && Number.isFinite(Date.parse(v)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  if (!times.length) return '\u2014';
+  const first = times[0], last = times.at(-1);
+  const day = value => { const d = pacificDate(value); return (d.slice(0, 4) === nowYear ? d.slice(5) : d).replaceAll('-', '/'); };
+  if (Date.parse(first) !== Date.parse(last)) return day(first) === day(last) ? day(first) : `${day(first)}\u2013${day(last)}`;
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(first));
+  const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${day(first)} ${fields.hour}:${fields.minute}`;
+}
+
 // Only stable API codes are shown; unexpected response text may contain private paths.
 const errorCodes = new Set(['district_config_invalid', 'district_not_found', 'invalid_district', 'invalid_station', 'snapshot_invalid', 'internal_error', 'not_found', 'method_not_allowed']);
 export function pageState({ loading = false, status, data, failed = false } = {}) {
@@ -126,7 +166,6 @@ export function dspOptions(routes, focusStation = null) {
 
 export const routeVolume = row => 'total_volume' in row ? row.total_volume : row.pickup_volume;
 export const zipVolume = row => 'zip_volume' in row ? row.zip_volume : row.pickup_volume_daily;
-export const volumeSourceTitles = { mixed: '部分邮编日报中没有，用 DMS 领件量补足', dms: '日报不可用，显示 DMS 领件量' };
 
 export function renderVolumeNote(container, rows, sourceOf) {
   if (!container) return false;
@@ -145,12 +184,12 @@ export function renderVolumeNote(container, rows, sourceOf) {
 
 export function decorateVolume(node, value, source, reportDate, zip = false) {
   if (value === null || value === undefined || !Number.isFinite(value)) return;
-  if (source === 'daily_report') node.title = `日报 ${reportDate ?? ''}`;
+  if (source === 'daily_report') node.title = `${tr('日报', 'Daily report')} ${reportDate ?? ''}`;
   const title = source === 'mixed' ? volumeSourceTitles.mixed
-    : source === 'dms' ? (zip ? '日报中无此邮编，显示 DMS 领件量' : volumeSourceTitles.dms) : null;
+    : source === 'dms' ? (zip ? tr('日报中无此邮编，显示 DMS 领件量', 'ZIP missing from daily report; showing Pickup Volume (DMS)') : volumeSourceTitles.dms) : null;
   if (title) {
     const badge = node.ownerDocument.createElement('span');
-    badge.className = `volume-source volume-source--${source}`; badge.textContent = source === 'mixed' ? '部分 DMS' : 'DMS'; badge.title = title;
+    badge.className = `volume-source volume-source--${source}`; badge.textContent = source === 'mixed' ? tr('部分 DMS', 'Partial DMS') : 'DMS'; badge.title = title;
     node.append(badge);
   }
 }

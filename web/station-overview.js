@@ -1,4 +1,5 @@
 import { infoTip } from './info-tip.js';
+import { tr } from './i18n.js';
 import { routeVolume, formatNumber, formatUpdated, profileText } from './format.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
 import { element } from './dom.js';
@@ -37,7 +38,7 @@ export function compareSummaries(current, previous) {
 export function changeText(change) {
   if (!finite(change)) return null;
   const amount = (Math.abs(change) * 100).toFixed(1);
-  return Number(amount) === 0 ? '持平' : `${change > 0 ? '↑' : '↓'} ${amount}%`;
+  return Number(amount) === 0 ? tr('持平', 'No change') : `${change > 0 ? '↑' : '↓'} ${amount}%`;
 }
 
 // The caller places title and subtitle in the panel headings and content in #detail-content.
@@ -46,18 +47,18 @@ export function renderStationOverview({ title, subtitle, summary, fetchedAt, com
   const cards = element('dl', undefined, 'pc-metrics so-metrics');
   const notes = {};
   for (const [key, label, value, digits] of [
-    ['volume', profileText.volume, summary.volume, 0], ['pph', '平均 PPH', summary.pph, 2],
-    ['routes', '线路数', summary.routes, 0], ['zips', 'ZIP 数', summary.zips, 0],
+    ['volume', profileText.volume, summary.volume, 0], ['pph', tr('平均 PPH', 'Average PPH'), summary.pph, 2],
+    ['routes', tr('线路数', 'Routes'), summary.routes, 0], ['zips', tr('ZIP 数', 'ZIPs'), summary.zips, 0],
   ]) {
     const card = element('div', undefined, `pc-metric${key === 'volume' || key === 'pph' ? ' pc-metric-key' : ''}`);
     const term = element('dt', label), data = element('dd', formatNumber(value, digits, digits));
-    if (key === 'pph') term.title = '总单量 ÷ 总工时（按单量加权），缺单量或 PPH 的线路不计入';
+    if (key === 'pph') term.title = tr('总单量 ÷ 总工时（按单量加权），缺单量或 PPH 的线路不计入', 'Total Volume ÷ total hours (volume-weighted); routes missing volume or PPH are excluded');
     if (key === 'volume') {
       const count = summary.sources.dms + summary.sources.mixed;
       if (count) {
         const allDms = summary.sources.dms === summary.volumeRows;
-        const text = allDms ? `日报不可用，${count} 条线路显示 DMS 领件量。` : `${count} 条线路的日报不完整，用 DMS 领件量补足。`;
-        term.append(infoTip(text, '说明：总单量'));
+        const text = allDms ? tr(`日报不可用，${count} 条线路显示 DMS 领件量。`, `Daily Report unavailable; ${count} ${count === 1 ? 'route shows' : 'routes show'} Pickup Volume (DMS).`) : tr(`${count} 条线路的日报不完整，用 DMS 领件量补足。`, `Daily Report data is incomplete for ${count} ${count === 1 ? 'route' : 'routes'}; Pickup Volume (DMS) fills the gaps.`);
+        term.append(infoTip(text, tr('说明：总单量', 'About: Total Volume')));
       }
     }
     card.append(term, data);
@@ -65,18 +66,18 @@ export function renderStationOverview({ title, subtitle, summary, fetchedAt, com
     cards.append(card);
   }
   const section = element('section', undefined, 'pl-zips so-grades');
-  section.append(element('h3', '难度分布'));
+  section.append(element('h3', tr('难度分布', 'Difficulty Breakdown')));
   const table = element('table'), head = element('thead'), header = element('tr'), body = element('tbody');
-  table.append(element('caption', '按难度级汇总的线路分布', 'sr-only'));
-  for (const label of ['难度级', '线路数', '占比', '总单量', '平均 PPH']) {
-    const th = element('th', label === '线路数' ? undefined : label);
-    if (label === '线路数') th.append(element('span', label));
+  table.append(element('caption', tr('按难度级汇总的线路分布', 'Route distribution by difficulty'), 'sr-only'));
+  for (const [label, english] of [['难度级', 'Difficulty'], ['线路数', 'Routes'], ['占比', 'Share'], ['总单量', 'Total Volume'], ['平均 PPH', 'Average PPH']]) {
+    const th = element('th', label === '线路数' ? undefined : tr(label, english));
+    if (label === '线路数') th.append(element('span', tr(label, english)));
     th.setAttribute('scope', 'col'); header.append(th);
   }
   head.append(header);
   for (const grade of summary.grades) {
     const row = element('tr'), badgeCell = element('td');
-    badgeCell.append(element('span', grade.level || '未评级', gradeClass(grade.level))); row.append(badgeCell);
+    badgeCell.append(element('span', grade.level || tr('未评级', 'Unrated'), gradeClass(grade.level))); row.append(badgeCell);
     const count = element('td'), track = element('span', undefined, 'pl-zip-bar-track'), bar = element('span', undefined, 'pl-zip-bar');
     bar.style.width = `${grade.share === null ? 0 : grade.share * 100}%`; track.setAttribute('aria-hidden', 'true'); track.append(bar);
     count.append(element('span', formatNumber(grade.routes, 0)), track); row.append(count);
@@ -84,7 +85,7 @@ export function renderStationOverview({ title, subtitle, summary, fetchedAt, com
     body.append(row);
   }
   table.append(head, body); section.append(table);
-  const footer = element('footer', `${profileText.profileUpdated}：${formatUpdated(fetchedAt)}`, 'pl-updated');
+  const footer = element('footer', `${profileText.profileUpdated}${tr('：', ': ')}${formatUpdated(fetchedAt)}`, 'pl-updated');
   if (formatUpdated(fetchedAt) !== '—') footer.title = fetchedAt;
   content.append(cards, section, footer);
   const result = { title, subtitle, content, notes };
@@ -97,16 +98,16 @@ export function updateStationComparison(overview, comparison) {
   for (const note of Object.values(notes)) { note.textContent = ''; note.title = ''; note.hidden = true; }
   if (!comparison) return;
   const date = formatViewDate(comparison.day);
-  const title = `两边均使用 DMS 领件量${comparison.excluded?.length ? `；不含 ${comparison.excluded.join('、')}` : ''}`;
+  const title = tr(`两边均使用 DMS 领件量${comparison.excluded?.length ? `；不含 ${comparison.excluded.join('、')}` : ''}`, `Both use Pickup Volume (DMS)${comparison.excluded?.length ? `; excludes ${comparison.excluded.join(', ')}` : ''}`);
   for (const key of ['volume', 'pph']) {
     const change = changeText(comparison[key]);
     if (change === null) continue;
-    notes[key].replaceChildren(element('span', `${key === 'volume' ? 'DMS 领件量 ' : ''}${change} ·`), element('wbr'), element('span', ` 较 ${date}`));
+    notes[key].replaceChildren(element('span', `${key === 'volume' ? tr('DMS 领件量 ', 'Pickup Volume (DMS) ') : ''}${change} ·`), element('wbr'), element('span', tr(` 较 ${date}`, ` vs ${date}`)));
     notes[key].title = title; notes[key].hidden = false;
   }
   if (finite(comparison.routes)) {
-    const change = comparison.routes === 0 ? '不变' : `${comparison.routes > 0 ? '+' : ''}${comparison.routes} 条`;
-    notes.routes.textContent = `较 ${date} ${change}`; notes.routes.title = title; notes.routes.hidden = false;
+    const change = comparison.routes === 0 ? tr('不变', 'No change') : tr(`${comparison.routes > 0 ? '+' : ''}${comparison.routes} 条`, `${comparison.routes > 0 ? '+' : ''}${comparison.routes} ${Math.abs(comparison.routes) === 1 ? 'route' : 'routes'}`);
+    notes.routes.textContent = tr(`较 ${date} ${change}`, `${change} · vs ${date}`); notes.routes.title = title; notes.routes.hidden = false;
   }
 }
 

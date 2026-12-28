@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 export const STATION_STORAGE_KEY = 'nc-ops-console.station';
 export const SELECTION_STORAGE_KEY = 'nc-ops-console.selection';
 export const MAP_SCOPE_STORAGE_KEY = 'nc-ops-console.map-scope';
@@ -24,14 +25,15 @@ export function chooseSelection({ districts, urlDistrict, urlStation, saved = {}
   const station = [urlStation, saved.station].find(code => available.includes(code)) ?? available[0] ?? null;
   return { district: district?.id ?? null, station };
 }
+export const districtLabel = district => tr(district.name_zh || district.name_en, district.name_en || district.name_zh);
 export function populateDistricts(doc, select, districts) {
   select.replaceChildren();
-  for (const district of districts) { const option = doc.createElement('option'); option.value = district.id; option.textContent = district.name_zh; option.title = district.name_en; select.append(option); }
+  for (const district of districts) { const option = doc.createElement('option'); option.value = district.id; option.textContent = districtLabel(district); option.title = tr(district.name_en || district.name_zh, district.name_zh || district.name_en); select.append(option); }
   select.disabled = !districts.length;
 }
 export function populateStations(doc, select, district, overview = false) {
   select.replaceChildren();
-  if (overview) { const option = doc.createElement('option'); option.value = ''; option.textContent = '全部站点（片区总览）'; select.append(option); }
-  for (const station of district?.stations || []) { const option = doc.createElement('option'); option.value = station.code; option.disabled = !station.has_snapshot; option.textContent = station.code + (station.has_snapshot ? '' : '（暂无数据）'); select.append(option); }
+  if (overview) { const option = doc.createElement('option'); option.value = ''; option.textContent = tr('全部站点（片区总览）', 'All Stations'); select.append(option); }
+  for (const station of district?.stations || []) { const option = doc.createElement('option'); option.value = station.code; option.disabled = !station.has_snapshot; option.textContent = station.code + (station.has_snapshot ? '' : tr('（暂无数据）', ' (no data)')); select.append(option); }
   select.disabled = !overview && !district?.stations.some(station => station.has_snapshot);
 }

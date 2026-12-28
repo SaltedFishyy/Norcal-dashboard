@@ -1,6 +1,9 @@
+import { tr } from './i18n.js';
 // Shared URL and presentation helpers for Pacific snapshot days.
 export function pageLink(path, { district, station, date, route, zip } = {}) {
   const params = new URLSearchParams();
+  const current = new URLSearchParams(globalThis.window?.location?.search ?? '');
+  if (current.has('lang')) params.set('lang', current.get('lang'));
   for (const [key, value] of Object.entries({ district, station, route, zip, date })) {
     if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
   }
@@ -47,13 +50,17 @@ export function dateOptions(days, viewDate) {
   const options = available.map(({ day }) => ({ value: day, label: label(day) }));
   if (viewDate && !available.some(item => item.day === viewDate)) {
     const index = options.findIndex(item => item.value < viewDate);
-    options.splice(index < 0 ? options.length : index, 0, { value: viewDate, label: label(viewDate) + '（空）' });
+    options.splice(index < 0 ? options.length : index, 0, { value: viewDate, label: label(viewDate) + tr('（空）', ' (empty)') });
   }
-  return [{ value: '', label: latest ? `最新（${label(latest.day)}）` : '最新' }, ...options];
+  return [{ value: '', label: latest ? tr(`最新（${label(latest.day)}）`, `Latest (${label(latest.day)})`) : tr('最新', 'Latest') }, ...options];
 }
 export function syncNavLinks(document, date) {
   for (const link of document.querySelectorAll?.('.page-nav a') ?? []) {
-    link.setAttribute('href', withViewDate(link.getAttribute('href'), date));
+    const href = link.getAttribute('href');
+    const url = new URL(withViewDate(href, date), 'http:' + '//date-view.local');
+    const current = new URLSearchParams(document.defaultView?.location?.search ?? globalThis.window?.location?.search ?? '');
+    if (current.has('lang')) url.searchParams.set('lang', current.get('lang')); else url.searchParams.delete('lang');
+    link.setAttribute('href', /^https?:/.test(href) ? url.href : url.pathname + url.search + url.hash);
   }
 }
 

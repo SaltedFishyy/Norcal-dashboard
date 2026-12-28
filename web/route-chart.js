@@ -1,5 +1,7 @@
 import { element } from './dom.js';
 import { formatNumber, formatValue } from './format.js';
+import { tr } from './i18n.js';
+import { difficultyLabel } from './difficulty.js';
 
 const visibleCharts = new Set();
 export const hideChartTips = () => { for (const hide of visibleCharts) hide(); };
@@ -100,7 +102,7 @@ export function sparkline(points, key, days, end, changes, label, { width = 300,
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.setAttribute('role', 'img');
   if (overview) svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-label', `${label}，最近 ${days} 天；缺失日期以虚线连接`);
+  svg.setAttribute('aria-label', tr(`${label}，最近 ${days} 天；缺失日期以虚线连接`, `${label}, last ${days} days; missing dates connected by dashed lines`));
   svg.setAttribute('class', 'rh-chart');
   const start = dayNumber(end) - days + 1, known = points.filter(p => dayNumber(p.day) >= start && dayNumber(p.day) < start + days && Number.isFinite(p[key]));
   const values = known.map(p => p[key]), domain = overview ? overviewYDomain(values) : yDomain(values);
@@ -119,7 +121,7 @@ export function sparkline(points, key, days, end, changes, label, { width = 300,
     const labels = overview ? [...domain.ticks].reverse() : [domain.max, domain.min];
     const fractions = labels.map((_, index) => (12 + 64 * index / (labels.length - 1)) / 88);
     labels.forEach((value, index) => {
-      const tick = element('span', formatNumber(value, chartMetrics[key].digits, chartMetrics[key].digits), 'pl-chart-y-label');
+      const tick = element('span', formatNumber(value, chartMetrics()[key].digits, chartMetrics()[key].digits), 'pl-chart-y-label');
       tick.setAttribute('aria-hidden', 'true');
       tick.style.top = `${fractions[index] * 100}%`;
       yLabels.push(tick);
@@ -128,7 +130,7 @@ export function sparkline(points, key, days, end, changes, label, { width = 300,
   }
   if (overview && domain) for (let i = 0; i < domain.ticks.length; i++) {
     const fraction = (12 + 64 * i / (domain.ticks.length - 1)) / 88;
-    shape('line', { x1: leftPad, x2: width - leftPad, y1: height * fraction, y2: height * fraction, stroke: '#1F2A3A', 'vector-effect': 'non-scaling-stroke' });
+    shape('line', { x1: leftPad, x2: width - leftPad, y1: height * fraction, y2: height * fraction, class: 'rh-grid-line', 'vector-effect': 'non-scaling-stroke' });
   }
   for (const day of new Set(changes.map(change => change.day))) {
     if (dayNumber(day) >= start && dayNumber(day) <= dayNumber(end))
@@ -178,10 +180,11 @@ export function sparkline(points, key, days, end, changes, label, { width = 300,
     highlighted = circles.get(day); highlighted?.setAttribute('r', '5');
     selected = day;
     guide.setAttribute('x1', px); guide.setAttribute('x2', px); guide.setAttribute('visibility', 'visible');
-    const metric = chartMetrics[key];
-    tooltip.replaceChildren(element('div', shortDay(date)), element('div', `${metric.prefix}${formatNumber(byDay.get(day), metric.digits)}${metric.suffix}`));
+    const metric = chartMetrics()[key];
+    const suffix = key === 'zip_count' && byDay.get(day) === 1 ? tr(' 个 ZIP', ' ZIP') : metric.suffix;
+    tooltip.replaceChildren(element('div', shortDay(date)), element('div', `${metric.prefix}${formatNumber(byDay.get(day), metric.digits)}${suffix}`));
     const dailyChanges = changes.filter(change => change.day === date);
-    if (dailyChanges.length) tooltip.append(element('div', dailyChanges.map(formatHistoryChange).join('；')));
+    if (dailyChanges.length) tooltip.append(element('div', dailyChanges.map(formatHistoryChange).join(tr('；', '; '))));
     tooltip.hidden = false;
     const { rect, scaleX, scaleY, left, top } = geometry();
     const bounds = container.getBoundingClientRect();
@@ -212,23 +215,23 @@ export function sparkline(points, key, days, end, changes, label, { width = 300,
   container.append(svg, tooltip, ...yLabels);
   return container;
 }
-const chartMetrics = {
-  pickup_volume: { digits: 0, prefix: '', suffix: ' 件' },
+const chartMetrics = () => ({
+  pickup_volume: { digits: 0, prefix: '', suffix: tr(' 件', ' pcs') },
   pph: { digits: 2, prefix: 'PPH ', suffix: '' },
   first_mile_distance: { digits: 2, prefix: '', suffix: ' mi' },
-  zip_count: { digits: 0, prefix: '', suffix: ' 个 ZIP' },
-};
+  zip_count: { digits: 0, prefix: '', suffix: tr(' 个 ZIP', ' ZIPs') },
+});
 export function formatHistoryChange(change) {
   return change.field === 'zip_set' ? `ZIP +${change.added} / −${change.removed}`
-    : `${change.field === 'dsp_name' ? 'DSP' : '难度'} ${formatValue(change.from)} → ${formatValue(change.to)}`;
+    : `${change.field === 'dsp_name' ? 'DSP' : tr('难度', 'Difficulty')} ${formatValue(change.field === 'dsp_name' ? change.from : difficultyLabel(change.from))} → ${formatValue(change.field === 'dsp_name' ? change.to : difficultyLabel(change.to))}`;
 }
 function trendText(trend) {
-  return trend === 'flat' ? '持平' : !trend || trend === 'insufficient' ? '数据不足'
+  return trend === 'flat' ? tr('持平', 'No change') : !trend || trend === 'insufficient' ? tr('数据不足', 'Not enough data')
     : `${trend.direction === 'up' ? '↑' : '↓'} ${formatNumber(Math.abs(trend.pct) * 100, 0)}%`;
 }
 export function trendLabel(stats, { days, prefix = '' }) {
   const text = trendText(stats.trend);
-  return `${prefix}${text}${text === '数据不足' ? '' : ` · 较 ${days} 天均值`}`;
+  return `${prefix}${text}${!stats.trend || stats.trend === 'insufficient' ? '' : tr(` · 较 ${days} 天均值`, ` · vs ${days}-day average`)}`;
 }
 export function renderTrend(node, stats, options) {
   const label = trendLabel(stats, options), separator = label.indexOf(' · ');
@@ -237,8 +240,8 @@ export function renderTrend(node, stats, options) {
 }
 export function trendTitle(stats, points, key, days, digits) {
   const count = points.filter(point => typeof point[key] === 'number' && Number.isFinite(point[key])).length;
-  const prefix = key === 'pickup_volume' ? '来自 DMS 领件量历史。' : '';
-  return `${prefix}最新 ${shortDay(stats.current_day)}：${formatNumber(stats.current, digits, digits)}；近 ${days} 天 ${count} 天有数据，均值 ${formatNumber(stats.avg, digits, digits)}；±5% 内算持平`;
+  const prefix = key === 'pickup_volume' ? tr('来自 DMS 领件量历史。', 'From DMS pickup volume history. ') : '';
+  return prefix + tr(`最新 ${shortDay(stats.current_day)}：${formatNumber(stats.current, digits, digits)}；近 ${days} 天 ${count} 天有数据，均值 ${formatNumber(stats.avg, digits, digits)}；±5% 内算持平`, `Latest ${shortDay(stats.current_day)}: ${formatNumber(stats.current, digits, digits)}; data for ${count} of the last ${days} days, average ${formatNumber(stats.avg, digits, digits)}; within ±5% is no change`);
 }
 // PC-K3: a metric is sparse when fewer than half of the selected days have values.
 export function sparseHistoryDayCount(points, key, days, end) {

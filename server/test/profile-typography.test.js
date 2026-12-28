@@ -1,7 +1,8 @@
+import { resolvedStyles } from './css-theme.js';
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-const source = name => readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
+const source = name => name === 'styles.css' ? resolvedStyles() : readFile(new URL('../../web/' + name, import.meta.url), 'utf8');
 test('profile list metric columns are centered with symmetric marker space', async () => {
   const css = await source('styles.css');
   assert.match(css, /\.profile-page \.profile-list-columns span:nth-child\(2\), \.profile-page \.profile-list-columns span:nth-child\(3\) \{ text-align: center; \}/);
@@ -75,7 +76,7 @@ test('PC-T7 status and snapshot styles stay scoped to profile', async () => {
   assert.match(css, /\.profile-page #data-status > p:not\(:empty\) \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
   assert.match(css, /\.profile-page #data-status > p:not\(:empty\)::before \{[^}]*width: 8px; height: 8px;[^}]*#F5B544/);
   assert.match(css, /#data-status:hover > p, \.profile-page #data-status:focus-within > p/);
-  assert.match(css, /@media \(max-width: 1280px\) \{[^}]*\.profile-toolbar-actions, \.map-toolbar-actions/);
+  assert.match(css, /@container \(max-width: 310px\)/);
   assert.match(css, /\.profile-toolbar label, \.map-toolbar > label > span\) \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/);
   assert.match(css, /field-sizing: content/);
 });

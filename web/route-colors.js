@@ -15,3 +15,5 @@ export function routeColor(routeId) {
   }
   return palette[hash % palette.length];
 }
+
+export const dspColorKey = name => name ? String(name).slice(String(name).lastIndexOf('-') + 1) || null : null;

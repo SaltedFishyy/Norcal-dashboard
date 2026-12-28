@@ -1,9 +1,10 @@
 import { pageLink } from './date-view.js';
 import { difficultyLevel, gradeClass } from './difficulty.js';
-import { compareRouteName, formatNumber, formatUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume, renderVolumeNote } from './format.js';
+import { compareRouteName, formatNumber, formatUpdated, formatTopUpdated, formatValue, formatPrice, formatPriceRange, routeVolume, zipVolume, decorateVolume, renderVolumeNote } from './format.js';
 import { openPriceDetail } from './price-detail.js';
 import { modeColor, dspColorKey, filteredRoutes, classifyQuery, clearSelection } from './map-state.js';
 import { routeDifficultyText, mapText as t } from './map-text.js';
+import { tr } from './i18n.js';
 
 // Compare instants before formatting; API order and timezone offsets need not match chronology.
 export function mapUpdatedSummary(stations, fallback) {
@@ -35,11 +36,11 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
     return node;
   };
   const profileLink = params => {
-    const link = text('a', '查看档案', 'map-profile-link');
+    const link = text('a', tr('查看档案', 'View Profile'), 'map-profile-link');
     link.setAttribute('href', pageLink('/', { ...linkContext(), ...params }));
     return link;
   };
-  let data, routeColors, groupColors, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null;
+  let data, routeColors, groupColors, selection = clearSelection(), colorMode = 'route', focusStation = null, dsp = null, legendFilter = null, legendIndex = null;
   const search = element('search');
   const coverageToggle = element('coverage-toggle'), coveragePanel = element('coverage-panel');
   function setCoverageOpen(open) {
@@ -64,9 +65,10 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
 
   function renderRoutes() {
     const query = search.value || '', classified = classifyQuery(query);
-    const { matches } = filteredRoutes(data?.routes || [], query, focusStation, dsp);
+    const { matches } = filteredRoutes(data?.routes || [], query, focusStation, dsp, legendFilter ? route => legendIndex.matchesRoute(route, legendFilter) : null);
     element('route-items').replaceChildren();
     element('no-match').hidden = matches.length !== 0;
+    element('no-match').textContent = legendFilter ? t.filteredNoMatch : t.noMatch;
     element('search-hint').hidden = !classified.zipHint;
     const dspGroups = new Map();
     if (colorMode === 'dsp') for (const route of matches) {
@@ -78,7 +80,9 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
     const groups = colorMode !== 'dsp' && !focusStation && data?.stations;
     const ordered = colorMode === 'dsp' ? sortedGroups.flatMap(([, group]) => group.routes.sort((a, b) => compareRouteName(a.route_name, b.route_name)))
       : groups ? data.stations.flatMap(station => matches.filter(route => route.station === station.code)) : matches;
-    element('route-count').textContent = t.routeCount(ordered.length);
+    const scoped = (data?.routes || []).filter(route => (!focusStation || route.station === focusStation) && (!dsp || route.dsp_name === dsp));
+    const volumes = ordered.map(routeVolume).filter(value => typeof value === 'number' && Number.isFinite(value));
+    element('route-count').textContent = legendFilter ? t.filteredRouteCount(ordered.length, scoped.length, volumes.length ? formatNumber(volumes.reduce((sum, value) => sum + value, 0), 0) : '—') : t.routeCount(ordered.length);
     let previous;
     for (const route of ordered) {
       if (colorMode === 'dsp' && previous !== dspColorKey(route.dsp_name)) {
@@ -190,6 +194,10 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
     if (element('station-times')) element('station-times').textContent = '';
     syncCoverageControl();
     element('source').textContent = ''; element('updated').textContent = '—'; element('updated').removeAttribute('title');
+    if (element('updated').closest?.('.snapshot')) {
+      element('updated').closest('.snapshot').title = `DMS 快照，非实时数据 · ${element('updated').textContent}`;
+      if (tr(false, true)) element('updated').closest('.snapshot').title = `${t.snapshot} · ${element('updated').textContent}`;
+    }
   }
   function render(next, { focusStation: focus = null, routeColors: colors, groupColors: groups } = {}) {
     routeColors = colors; groupColors = groups;
@@ -210,10 +218,11 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
     element('regenerate').className = missing_not_checked > 0 ? 'map-warning' : '';
     element('source').textContent = t.boundaries(data.boundary_source.dataset, data.boundary_source.vintage);
     const times = data.stations?.filter(station => !focus || station.code === focus) || [];
-    element('updated').textContent = mapUpdatedSummary(times, data.fetched_at);
+    element('updated').textContent = formatTopUpdated(times.some(station => Number.isFinite(Date.parse(station.fetched_at))) ? times.map(station => station.fetched_at) : data.fetched_at);
     const detail = element('station-times');
     if (detail) detail.textContent = times.length ? times.map(station => station.code + ' ' + formatUpdated(station.fetched_at)).join(' · ') : formatUpdated(data.fetched_at);
     element('updated').removeAttribute('title');
+    if (element('updated').closest?.('.snapshot')) { const snapshot = element('updated').closest('.snapshot'); snapshot.title = `${t.snapshot} · ${mapUpdatedSummary(times, data.fetched_at)}`; snapshot.setAttribute?.('aria-label', snapshot.title); }
     element('missing-title').textContent = t.missingTitle(coverage.missing);
     element('missing-details').open = false; element('missing').replaceChildren();
     for (const row of missing) {
@@ -222,11 +231,30 @@ export function createMapPanel({ document: doc, onRoute, onClear, onSearch, link
     }
     element('missing-empty').hidden = missing.length !== 0; renderRoutes();
   }
-  function setColorMode(mode) { colorMode = mode; applySelection(selection); }
+  function setColorMode(mode) {
+    const changed = colorMode !== mode; colorMode = mode; applySelection(selection);
+    if (changed && !selection.route) doc.querySelector('.map-route-panel').scrollTop = 0;
+  }
+  function setLegendFilter(filter, index) { legendFilter = filter; legendIndex = index; renderRoutes(); }
   function setDsp(value) { dsp = value; renderRoutes(); }
   function closeCoverage() {
     if (!coveragePanel || coveragePanel.hidden) return false;
     setCoverageOpen(false); coverageToggle.focus(); return true;
   }
-  return { render, clear, applySelection, searchStatus, setColorMode, setDsp, closeCoverage };
+  function refreshLanguage() {
+    const nodes = [doc.querySelector('.map-route-panel'), element('routes'), element('detail-card')].filter(Boolean);
+    const positions = nodes.map(node => [node, node.scrollTop, node.scrollLeft]);
+    const details = [element('conflicts-details'), element('missing-details')].map(node => [node, node.open, node.hidden]);
+    const active = doc.activeElement;
+    const routeIndex = [...element('route-items').children].indexOf(active);
+    if (data) {
+      render(data, { focusStation, routeColors, groupColors });
+      applySelection(selection);
+    } else clear();
+    for (const [node, open, hidden] of details) { node.open = open; node.hidden = hidden; }
+    for (const [node, top, left] of positions) { node.scrollTop = top; node.scrollLeft = left; }
+    if (routeIndex >= 0) element('route-items').children[routeIndex]?.focus?.({ preventScroll: true });
+    else if (active && doc.activeElement !== active && active.isConnected) active.focus?.({ preventScroll: true });
+  }
+  return { render, clear, applySelection, searchStatus, setColorMode, setDsp, setLegendFilter, closeCoverage, refreshLanguage };
 }

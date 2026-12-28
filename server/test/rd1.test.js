@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 import { difficultyColor, difficultyLevel } from '../../web/difficulty.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';

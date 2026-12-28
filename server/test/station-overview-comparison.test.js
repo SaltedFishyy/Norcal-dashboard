@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOverviewComparison, renderStationOverview, updateStationComparison, summarizeRows } from '../../web/station-overview.js';

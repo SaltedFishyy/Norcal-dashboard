@@ -3,25 +3,28 @@ import { apiUrl, formatViewDate, pacificToday, pacificDate, pageLink } from './d
 import { openPriceDetail } from './price-detail.js';
 import { element } from './dom.js';
 import { hideChartTips, summarizeMetric, shortDay, dayNumber, OVERVIEW_FILL_MIN_DAYS, overviewWindow, sparkline, formatHistoryChange, renderTrend, trendTitle, sparseHistoryDayCount } from './route-chart.js';
-import { difficultyLevel, gradeClass } from './difficulty.js';
+import { difficultyLevel, difficultyLabel, gradeClass } from './difficulty.js';
+import { tr, onLanguageChange } from './i18n.js';
 import { formatValue, formatNumber, formatUpdated, formatPriceRange, difficultyTone, profileText as t, routeVolume, zipVolume, decorateVolume, appendTechnical } from './format.js';
 
 let sequence = 0;
+let repaintOpen = null;
+onLanguageChange(() => { if (globalThis.document) repaintOpen?.(); });
 const historyViews = new WeakMap();
 const codes = new Set(['invalid_route_id', 'route_detail_invalid', 'internal_error', 'not_found', 'method_not_allowed']);
 // Titles mirror decorateVolume in format.js:113–114.
-const volumeSourceNotes = {
-  mixed: ['部分 ZIP 用 DMS 补足', '部分邮编日报中没有，用 DMS 领件量补足'],
-  dms: ['DMS 领件量', '日报不可用，显示 DMS 领件量'],
-};
-const columns = [
+const volumeSourceNotes = () => ({
+  mixed: [tr('部分 ZIP 用 DMS 补足', 'Some ZIPs filled with DMS'), tr('部分邮编日报中没有，用 DMS 领件量补足', 'Some ZIPs are missing from the daily report and filled with DMS pickup volume')],
+  dms: [tr('DMS 领件量', 'Pickup Volume (DMS)'), tr('日报不可用，显示 DMS 领件量', 'Daily report unavailable; showing DMS pickup volume')],
+});
+const columns = () => [
   ['ZIP', 'postal_code'], [t.pickupDaily, 'zip_volume', 'pickup'],
-  ['占比', 'zip_volume', 'share'], [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
+  [tr('占比', 'Share'), 'zip_volume', 'share'], [t.experiencedPph, 'experienced_pph', 'number'], [t.zipDifficulty, 'postal_code_difficulty', 'difficulty'],
 ];
-const pickupExplanation = '来自 DMS 线路领件数，和上方“总单量”（ZIP 日报汇总）来源不同，数字可能不一致。';
+const pickupExplanation = () => tr('来自 DMS 线路领件数，和上方“总单量”（ZIP 日报汇总）来源不同，数字可能不一致。', 'Pickup Volume (DMS) comes from the route pickup count in DMS. Total Volume above comes from the daily report by ZIP; the numbers may differ.');
 function difficulty(value) {
   if (value === null || value === undefined || value === '') return element('span', '—');
-  return element('span', formatValue(value), `difficulty tone-${difficultyTone(value)}`);
+  return element('span', formatValue(difficultyLabel(value)), `difficulty tone-${difficultyTone(value)}`);
 }
 export function zipShare(value, total) {
   return Number.isFinite(value) && total !== 0 ? `${Math.round(value / total * 100)}%` : '—';
@@ -31,8 +34,8 @@ function renderHeading(row, data, options) {
   const zipCount = data ? data.zip_count : Array.isArray(row.postal_codes) ? row.postal_codes.length : null;
   const summary = document.getElementById('detail-summary');
   summary.replaceChildren();
-  summary.textContent = `${formatValue(row.dsp_name)}　Route ID ${formatValue(row.route_id)}　${formatNumber(zipCount, 0)} 个 ZIP${options.date ? `　${formatViewDate(options.date)} 的数据` : ''}`;
-  const link = element('a', '在地图中查看', 'detail-map-link');
+  summary.textContent = `${formatValue(row.dsp_name)}　Route ID ${formatValue(row.route_id)}　${tr(`${formatNumber(zipCount, 0)} 个 ZIP`, `${formatNumber(zipCount, 0)} ${zipCount === 1 ? 'ZIP' : 'ZIPs'}`)}${options.date ? tr(`　${formatViewDate(options.date)} 的数据`, `　Data for ${formatViewDate(options.date)}`) : ''}`;
+  const link = element('a', tr('在地图中查看', 'View on Map'), 'detail-map-link');
   link.setAttribute('href', pageLink('/map', { district: options.district, station: row.station, date: options.date, route: row.route_id }));
   summary.append(link);
 }
@@ -46,11 +49,11 @@ function metricCards(row, options) {
     const trend = element('small', '', 'rh-trend');
     trend.hidden = true; trends.set(key, trend);
     item.append(element('dt', label), value, trend);
-    const note = key === 'pickup_volume' && Number.isFinite(number) && volumeSourceNotes[row.total_volume_source];
+    const note = key === 'pickup_volume' && Number.isFinite(number) && volumeSourceNotes()[row.total_volume_source];
     if (note) { const source = element('small', note[0], 'pc-volume-source'); source.title = note[1]; item.append(source); }
     cards.append(item);
   }
-  for (const [key, label] of [['distance', '首公里距离'], ['price', t.firstPrice], ['grade', '难度级'], ['manual', t.manualDifficulty]]) {
+  for (const [key, label] of [['distance', tr('首公里距离', 'First-Mile Distance')], ['price', t.firstPrice], ['grade', tr('难度级', 'Difficulty')], ['manual', t.manualDifficulty]]) {
     if (key === 'manual' && (row.route_difficulty_manual == null || row.route_difficulty_manual === '')) continue;
     const item = element('div', undefined, 'pc-metric'), value = element('dd');
     if (key === 'distance') value.textContent = Number.isFinite(row.first_mile_distance) ? `${formatNumber(row.first_mile_distance, 2, 2)} mi` : '—';
@@ -77,25 +80,25 @@ export function zipDetailAgeDays(fetchedAt, today) {
 }
 function updatedFooter(fetchedAt, data) {
   const footer = element('footer', undefined, 'pl-updated');
-  for (const [label, time] of [[t.profileUpdated, fetchedAt], [t.detailUpdated, data?.fetched_at]]) {
-    const node = element('span', `${label}：${formatUpdated(time)}`);
+  for (const [label, time, isDetail] of [[t.profileUpdated, fetchedAt, false], [t.detailUpdated, data?.fetched_at, true]]) {
+    const node = element('span', `${label}${tr('：', ': ')}${formatUpdated(time)}`);
     if (formatUpdated(time) !== '—') node.title = time;
-    if (label === t.detailUpdated && zipDetailAgeDays(time, pacificToday()) > ZIP_DETAIL_STALE_DAYS) {
-      const badge = element('span', '数据较旧', 'pc-stale-badge');
-      badge.title = `熟手 PPH / ZIP 难度来自 ${formatViewDate(pacificDate(time))}，已超过 ${ZIP_DETAIL_STALE_DAYS} 天`;
+    if (isDetail && zipDetailAgeDays(time, pacificToday()) > ZIP_DETAIL_STALE_DAYS) {
+      const badge = element('span', tr('数据较旧', 'Outdated'), 'pc-stale-badge');
+      badge.title = tr(`熟手 PPH / ZIP 难度来自 ${formatViewDate(pacificDate(time))}，已超过 ${ZIP_DETAIL_STALE_DAYS} 天`, `Experienced PPH / ZIP Difficulty is from ${formatViewDate(pacificDate(time))}, over ${ZIP_DETAIL_STALE_DAYS} days ago`);
       node.append(badge);
     }
     footer.append(node);
   }
   return footer;
 }
-function renderDetail(content, data, highlightZip, heading, row, options) {
+function renderDetail(content, data, highlightZip, heading, row, options, scrollToTarget = true) {
   let target;
   const scroll = element('div', undefined, 'detail-table-scroll');
   scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', t.zipTable);
   const table = element('table'), head = element('thead'), header = element('tr'), body = element('tbody');
   table.append(element('caption', t.zipCaption, 'sr-only'));
-  for (const [label, , kind] of columns) {
+  for (const [label, , kind] of columns()) {
     const th = element('th', label, kind === 'number' || kind === 'pickup' || kind === 'share' ? 'numeric' : undefined);
     th.setAttribute('scope', 'col'); header.append(th);
   }
@@ -112,21 +115,21 @@ function renderDetail(content, data, highlightZip, heading, row, options) {
     return a.postal_code < b.postal_code ? -1 : a.postal_code > b.postal_code ? 1 : 0;
   });
   for (const zip of sortedZips) {
-    const tr = element('tr');
+    const rowNode = element('tr');
     if (highlightZip !== undefined && zip.postal_code === highlightZip) {
-      tr.className = 'zip-target'; target ??= tr;
+      rowNode.className = 'zip-target'; target ??= rowNode;
     }
-    for (const [, field, kind] of columns) {
+    for (const [, field, kind] of columns()) {
       const td = element('td');
       if (kind === 'difficulty') {
         const level = difficultyLevel(zip[field]);
         const badge = element('span', level || '—', gradeClass(level));
-        if (level) { badge.setAttribute('aria-label', `难度 ${level}`); badge.title = String(zip[field]); }
+        if (level) { badge.setAttribute('aria-label', tr(`难度 ${level}`, `Difficulty ${level}`)); badge.title = String(difficultyLabel(zip[field])); }
         td.append(badge);
         if (/^\d{5}$/.test(zip.postal_code)) {
           const link = element('a', undefined, 'zip-map-link');
           link.setAttribute('href', pageLink('/map', { district: options.district, station: row.station, date: options.date, zip: zip.postal_code }));
-          link.setAttribute('aria-label', `在地图中查看 ZIP ${zip.postal_code}`);
+          link.setAttribute('aria-label', tr(`在地图中查看 ZIP ${zip.postal_code}`, `View ZIP ${zip.postal_code} on Map`));
           const svg = document.createElementNS('http:' + '//www.w3.org/2000/svg', 'svg');
           svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
           const path = document.createElementNS('http:' + '//www.w3.org/2000/svg', 'path');
@@ -147,20 +150,21 @@ function renderDetail(content, data, highlightZip, heading, row, options) {
           td.replaceChildren(value, track);
         }
       }
-      tr.append(td);
+      rowNode.append(td);
     }
-    body.append(tr);
+    body.append(rowNode);
   }
   table.append(head, body); scroll.append(table);
   const reportDate = data.total_volume_report_date || data.zips.find(zip => zip.zip_volume_report_date)?.zip_volume_report_date;
-  heading.replaceChildren(element('h3', t.zipTable), element('span', reportDate ? `日报 ${reportDate}` : 'DMS 领件量', 'pc-source'));
+  heading.replaceChildren(element('h3', t.zipTable), element('span', reportDate ? tr(`日报 ${reportDate}`, `Daily Report ${reportDate}`) : tr('DMS 领件量', 'Pickup Volume (DMS)'), 'pc-source'));
   content.replaceChildren(scroll);
-  target?.scrollIntoView({ block: 'center' });
+  if (scrollToTarget) target?.scrollIntoView({ block: 'center' });
   return { highlightFound: Boolean(target) };
 }
 
 // Invalidate both overview and history requests before clearing the persistent panel.
 export function clearRouteDetail(message = t.empty) {
+  repaintOpen = null;
   hideChartTips();
   sequence++;
   const panel = document.getElementById('route-detail');
@@ -168,9 +172,10 @@ export function clearRouteDetail(message = t.empty) {
   if (view) {
     view.buttons.forEach(button => { button.onclick = null; button.onkeydown = null; });
     view.history.hidden = true;
+    view.history.replaceChildren();
     view.buttons[0].parentNode?.setAttribute('hidden', '');
   }
-  document.getElementById('detail-title').textContent = '线路详情';
+  document.getElementById('detail-title').textContent = tr('线路详情', 'Route Details');
   document.getElementById('detail-summary').replaceChildren();
   document.getElementById('detail-summary').textContent = '';
   const content = document.getElementById('detail-content');
@@ -185,7 +190,8 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
   const content = document.getElementById('detail-content');
   const current = ++sequence;
   renderHeading(row, undefined, options);
-  const { cards, trends } = metricCards(row, options);
+  let { cards, trends } = metricCards(row, options);
+  let detailData;
   const trendSection = element('section', undefined, 'pl-overview-trend');
   const trendBody = element('div');
   trendBody.replaceChildren(element('p', t.loading, 'detail-status'));
@@ -197,35 +203,52 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
   const zipHeading = element('div', undefined, 'pc-zip-heading'); zipHeading.append(element('h3', t.zipTable)); zipSection.append(zipHeading, zipBody);
   const grid = element('div', undefined, 'pl-overview-grid'); grid.append(zipSection, trendSection);
   content.replaceChildren(cards, grid);
-  setupHistory(panel, content, row, current, options, trendBody, trends, trendHeading);
+  const history = setupHistory(panel, content, row, current, options, trendBody, () => trends, trendHeading);
   const showStatus = (...nodes) => zipBody.replaceChildren(...nodes);
-  showStatus(element('p', t.loading, 'detail-status'));
+  let paintZip = () => showStatus(element('p', t.loading, 'detail-status'));
+  paintZip();
+  repaintOpen = () => {
+    if (current !== sequence || document.getElementById?.('route-detail') !== panel) return;
+    hideChartTips();
+    const pane = document.querySelector?.('.profile-detail-pane');
+    const table = zipBody.querySelector?.('.detail-table-scroll');
+    const paneScroll = pane?.scrollTop, tableTop = table?.scrollTop, tableLeft = table?.scrollLeft;
+    renderHeading(row, detailData, options);
+    const next = metricCards(row, options);
+    cards.replaceWith(next.cards); cards = next.cards; trends = next.trends;
+    trendHeading.replaceChildren(element('h3', t.recentTrend));
+    zipHeading.replaceChildren(element('h3', t.zipTable));
+    footer.replaceChildren(...Array.from(updatedFooter(fetchedAt, detailData).children));
+    paintZip(false); history.repaint();
+    const newTable = zipBody.querySelector?.('.detail-table-scroll');
+    if (pane && paneScroll !== undefined) pane.scrollTop = paneScroll;
+    if (newTable && tableTop !== undefined) { newTable.scrollTop = tableTop; newTable.scrollLeft = tableLeft; }
+  };
   content.setAttribute('aria-busy', 'true');
   try {
     const response = await fetch(apiUrl('/api/route-details', { route_id: row.route_id }, options.date), { cache: 'no-store' });
     const data = await response.json();
     if (current !== sequence || options.isCurrent?.() === false) return;
     if (response.status === 200 && Array.isArray(data?.zips)) {
+      detailData = data;
       renderHeading(row, data, options);
       footer.replaceChildren(...Array.from(updatedFooter(fetchedAt, data).children));
-      const result = renderDetail(zipBody, data, options.highlightZip, zipHeading, row, options);
-      return result;
+      paintZip = (scroll = true) => renderDetail(zipBody, data, options.highlightZip, zipHeading, row, options, scroll);
+      return paintZip();
     }
     else if (response.status === 404 && data?.error === 'route_detail_not_found') {
-      if (options.date) showStatus(element('p', '该日没有这条线路的详情', 'detail-status'));
+      paintZip = () => { if (options.date) showStatus(element('p', tr('该日没有这条线路的详情', 'No details for this route on that date'), 'detail-status'));
       else {
         showStatus(element('p', t.noDetail, 'detail-status'), element('p', t.scrapeHint, 'detail-note'));
         appendTechnical(zipBody, t.scrapeHintTechnical(row.station));
-      }
+      } }; paintZip();
     } else {
       const code = codes.has(data?.error) ? data.error : 'internal_error';
-      showStatus(element('p', t.detailError(code), 'detail-status'));
-      appendTechnical(zipBody, code);
+      paintZip = () => { showStatus(element('p', t.detailError(code), 'detail-status')); appendTechnical(zipBody, code); }; paintZip();
     }
   } catch {
     if (current === sequence && options.isCurrent?.() !== false) {
-      showStatus(element('p', t.detailNetworkError, 'detail-status'));
-      appendTechnical(zipBody, 'server_unreachable');
+      paintZip = () => { showStatus(element('p', t.detailNetworkError, 'detail-status')); appendTechnical(zipBody, 'server_unreachable'); }; paintZip();
     }
   } finally {
     if (current === sequence) content.setAttribute('aria-busy', 'false');
@@ -234,25 +257,26 @@ export async function openRouteDetail(row, source = document.activeElement, fetc
 
 function renderHistory(target, data, days, end) {
   const points = data.points, changes = data.changes ?? [];
-  target.replaceChildren(element('p', `最近 ${days} 天中有 ${new Set(points.map(point => point.day)).size} 天数据`, 'detail-note'));
+  const count = new Set(points.map(point => point.day)).size;
+  target.replaceChildren(element('p', tr(`最近 ${days} 天中有 ${count} 天数据`, `Data for ${count} of the last ${days} days`), 'detail-note'));
   const start = dayNumber(end) - days + 1;
   if (data.first_seen && dayNumber(data.first_seen) >= start && dayNumber(data.first_seen) <= dayNumber(end))
-    target.append(element('p', `已有 ${points.length} 天数据`, 'detail-note'));
+    target.append(element('p', tr(`已有 ${points.length} 天数据`, `Data available for ${points.length} ${points.length === 1 ? 'day' : 'days'}`), 'detail-note'));
   if (data.last_seen && data.latest_day && data.last_seen < data.latest_day)
-    target.append(element('p', `最近一次出现：${shortDay(data.last_seen)}`, 'detail-note'));
-  if (data.former_names?.length) target.append(element('p', `曾用名：${data.former_names.join('、')}`, 'detail-note'));
-  if (!points.length) { target.append(element('p', '暂无历史数据', 'detail-status')); return; }
+    target.append(element('p', tr(`最近一次出现：${shortDay(data.last_seen)}`, `Last seen: ${shortDay(data.last_seen)}`), 'detail-note'));
+  if (data.former_names?.length) target.append(element('p', tr(`曾用名：${data.former_names.join('、')}`, `Former names: ${data.former_names.join(', ')}`), 'detail-note'));
+  if (!points.length) { target.append(element('p', tr('暂无历史数据', 'No history data'), 'detail-status')); return; }
   const cards = element('div', undefined, 'rh-cards');
-  for (const [key, label, digits] of [['pickup_volume', '领件量（DMS）', 0], ['pph', 'PPH', 2], ['first_mile_distance', '首公里距离 (mile)', 2], ['zip_count', 'ZIP 数量', 0]]) {
+  for (const [key, label, digits] of [['pickup_volume', tr('领件量（DMS）', 'Pickup Volume (DMS)'), 0], ['pph', 'PPH', 2], ['first_mile_distance', tr('首公里距离 (mile)', 'First-Mile Distance (mile)'), 2], ['zip_count', tr('ZIP 数量', 'ZIPs'), 0]]) {
     const stats = summarizeMetric(points, key), card = element('section', undefined, 'rh-card');
     const heading = element('div', undefined, 'rh-heading'), sparse = sparseHistoryDayCount(points, key, days, end);
     heading.append(element('h3', label));
-    if (key === 'pickup_volume') heading.append(infoTip(pickupExplanation, '说明：领件量（DMS）'));
-    if (sparse !== null) heading.append(element('span', `仅 ${sparse} 天有数据`, 'rh-sparse'));
+    if (key === 'pickup_volume') heading.append(infoTip(pickupExplanation(), tr('说明：领件量（DMS）', 'About Pickup Volume (DMS)')));
+    if (sparse !== null) heading.append(element('span', tr(`仅 ${sparse} 天有数据`, `Data for only ${sparse} ${sparse === 1 ? 'day' : 'days'}`), 'rh-sparse'));
     card.append(heading, element('p', formatNumber(stats.current, digits), 'rh-current'),
-      element('p', `${shortDay(stats.current_day)} 的数据`, 'rh-date'));
+      element('p', tr(`${shortDay(stats.current_day)} 的数据`, `Data for ${shortDay(stats.current_day)}`), 'rh-date'));
     const list = element('dl');
-    for (const [name, value, places] of [['平均', stats.avg, 1], ['最高', stats.max, digits], ['最低', stats.min, digits]]) {
+    for (const [name, value, places] of [[tr('平均', 'Average'), stats.avg, 1], [tr('最高', 'High'), stats.max, digits], [tr('最低', 'Low'), stats.min, digits]]) {
       const item = element('div'); item.append(element('dt', name), element('dd', formatNumber(value, places, places))); list.append(item);
     }
     const trend = element('p', undefined, 'rh-trend');
@@ -264,17 +288,17 @@ function renderHistory(target, data, days, end) {
   target.append(cards);
   if (changes.length) {
     const section = element('section', undefined, 'rh-changes'), list = element('ul');
-    section.append(element('h3', '变化记录'));
+    section.append(element('h3', tr('变化记录', 'Change History')));
     for (const change of changes) list.append(element('li', `${shortDay(change.day)} ${formatHistoryChange(change)}`));
     section.append(list); target.append(section);
   }
 }
-function setupHistory(panel, overview, row, opening, options, trendBody, trends, trendHeading) {
+function setupHistory(panel, overview, row, opening, options, trendBody, getTrends, trendHeading) {
   let view = historyViews.get(panel);
   if (!view) {
     const tabs = element('div', undefined, 'rh-tabs'), history = element('div');
-    tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '线路详情');
-    const buttons = ['概况', '历史'].map((label, i) => {
+    tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', tr('线路详情', 'Route Details'));
+    const buttons = [tr('概况', 'Overview'), tr('历史', 'History')].map((label, i) => {
       const button = element('button', label); button.type = 'button'; button.id = `detail-tab-${i}`;
       button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', i ? 'detail-history' : 'detail-content'); tabs.append(button); return button;
     });
@@ -288,12 +312,14 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
     view = { buttons, history }; historyViews.set(panel, view);
   }
   view.buttons[0].parentNode?.removeAttribute('hidden');
-  let days = 7, loaded = false, request = 0;
+  view.buttons[0].parentNode?.setAttribute('aria-label', tr('线路详情', 'Route Details'));
+  view.buttons[0].textContent = tr('概况', 'Overview'); view.buttons[1].textContent = tr('历史', 'History');
+  let days = 7, loaded = false, request = 0, paintBody = null;
   const end = pacificToday(), { buttons, history } = view;
   const controls = element('div', undefined, 'rh-period'), body = element('div');
-  controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', '历史时间窗口');
+  controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', tr('历史时间窗口', 'History time window'));
   const periods = [7, 30].map(value => {
-    const button = element('button', `${value} 天`); button.type = 'button'; controls.append(button);
+    const button = element('button', tr(`${value} 天`, `${value} days`)); button.type = 'button'; controls.append(button);
     button.addEventListener('click', () => { days = value; return load(); }); return button;
   });
   history.replaceChildren(controls, body);
@@ -307,28 +333,33 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
   // A per-selection promise shares even an in-flight 30-day request. Errors are
   // retained for this selection too, so switching tabs cannot duplicate it.
   const thirtyDays = read(30).then(data => ({ data }), () => ({ failed: true }));
+  let metricIndex = 0;
+  let paintTrend = () => trendBody.replaceChildren(element('p', t.loading, 'detail-status'));
   void thirtyDays.then(({ data, failed }) => {
     if (opening !== sequence || options.isCurrent?.() === false) return;
+    paintTrend = () => {
     if (failed || data.available === false) {
-      trendBody.replaceChildren(element('p', failed ? '无法加载线路历史，请稍后重试。' : '当前数据源不支持历史', 'detail-status'));
+      trendBody.replaceChildren(element('p', failed ? tr('无法加载线路历史，请稍后重试。', 'Unable to load route history. Please try again later.') : tr('当前数据源不支持历史', 'The current data source does not support history'), 'detail-status'));
       if (failed) appendTechnical(trendBody, 'server_unreachable');
       return;
     }
     const controls = element('div', undefined, 'pc-trend-controls');
-    controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', '趋势指标');
-    const metrics = [['pickup_volume', '领件量（DMS）'], ['pph', t.pph]];
+    controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', tr('趋势指标', 'Trend metric'));
+    const metrics = [['pickup_volume', '领件量（DMS）'], ['pph', t.pph]]
+      .map(([key, label]) => [key, key === 'pickup_volume' ? tr(label, 'Pickup Volume (DMS)') : label]);
     const buttons = metrics.map(([key, label], index) => {
       const button = element('button', label); button.type = 'button'; controls.append(button);
       button.addEventListener('click', () => selectMetric(index)); return button;
     });
-    const info = infoTip(pickupExplanation, '说明：领件量（DMS）');
+    const info = infoTip(pickupExplanation(), tr('说明：领件量（DMS）', 'About Pickup Volume (DMS)'));
     trendHeading.replaceChildren(trendHeading.children[0], controls, info);
     function selectMetric(index) {
+      metricIndex = index;
       hideChartTips();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
       const [key, label] = metrics[index];
       const { start, days, count } = overviewWindow(data.points, key, end);
-      const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', `近 30 天仅 ${count} 天有数据`, 'pc-trend-sparse') : null;
+      const notice = count < OVERVIEW_FILL_MIN_DAYS ? element('span', tr(`近 30 天仅 ${count} 天有数据`, `Data for only ${count} ${count === 1 ? 'day' : 'days'} in the last 30 days`), 'pc-trend-sparse') : null;
       trendHeading.replaceChildren(trendHeading.children[0], controls, info, ...(notice ? [notice] : []));
       const chart = sparkline(data.points, key, days, end, data.changes ?? [], label, { width: 800, height: 200, overview: true });
       const ticks = element('div', undefined, 'pc-trend-ticks');
@@ -336,29 +367,35 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
       trendBody.replaceChildren(chart, ticks);
     }
     for (const [key] of metrics) {
-      const trend = trends.get(key), stats = summarizeMetric(data.points, key);
-      renderTrend(trend, stats, { days: 30, prefix: key === 'pickup_volume' ? 'DMS 领件量 ' : '' });
+      const trend = getTrends().get(key), stats = summarizeMetric(data.points, key);
+      renderTrend(trend, stats, { days: 30, prefix: key === 'pickup_volume' ? tr('DMS 领件量 ', 'Pickup Volume (DMS) ') : '' });
       trend.title = trendTitle(stats, data.points, key, 30, key === 'pickup_volume' ? 0 : 2); trend.hidden = false;
     }
-    selectMetric(0);
+    selectMetric(metricIndex);
+    };
+    paintTrend();
   });
   async function load() {
     hideChartTips();
     const token = ++request, selected = days;
     periods.forEach((button, i) => button.setAttribute('aria-pressed', String([7, 30][i] === days)));
-    body.replaceChildren(element('p', t.loading, 'detail-status')); body.setAttribute('aria-busy', 'true');
+    paintBody = () => body.replaceChildren(element('p', t.loading, 'detail-status')); paintBody(); body.setAttribute('aria-busy', 'true');
     try {
       const result = selected === 30 ? await thirtyDays : { data: await read(selected) };
       if (result.failed) throw new Error('server_unreachable');
       const data = result.data;
       if (!valid(token)) return;
-      if (data.available === false) body.replaceChildren(element('p', '当前数据源不支持历史', 'detail-status'));
-      else renderHistory(body, data, selected, end);
+      paintBody = data.available === false
+        ? () => body.replaceChildren(element('p', tr('当前数据源不支持历史', 'The current data source does not support history'), 'detail-status'))
+        : () => renderHistory(body, data, selected, end);
+      paintBody();
       loaded = true;
     } catch {
       if (valid(token)) {
-        body.replaceChildren(element('p', '无法加载线路历史，请稍后重试。', 'detail-status'));
-        appendTechnical(body, 'server_unreachable');
+        paintBody = () => {
+          body.replaceChildren(element('p', tr('无法加载线路历史，请稍后重试。', 'Unable to load route history. Please try again later.'), 'detail-status'));
+          appendTechnical(body, 'server_unreachable');
+        }; paintBody();
       }
     } finally { if (valid(token)) body.setAttribute('aria-busy', 'false'); }
   }
@@ -376,4 +413,12 @@ function setupHistory(panel, overview, row, opening, options, trendBody, trends,
     };
   });
   select(0);
+  return { repaint() {
+    buttons[0].parentNode?.setAttribute('aria-label', tr('线路详情', 'Route Details'));
+    buttons[0].textContent = tr('概况', 'Overview'); buttons[1].textContent = tr('历史', 'History');
+    controls.setAttribute('aria-label', tr('历史时间窗口', 'History time window'));
+    periods.forEach((button, i) => { const value = [7, 30][i]; button.textContent = tr(`${value} 天`, `${value} days`); });
+    paintBody?.();
+    paintTrend();
+  } };
 }

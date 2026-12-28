@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDataStatus } from '../../web/data-status.js';
 import { createQuotationSyncStatus, quotationSyncResults } from '../../web/quotation-sync-status.js';
 import { formatUpdated } from '../../web/format.js';
+import { setLanguage } from '../../web/i18n.js';
 
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.text = ''; }
@@ -13,6 +14,19 @@ class Element {
   setAttribute() {}
   addEventListener() {}
 }
+test('EN-T5a quotation sync translates results and preserves unknown codes', async t => {
+  setLanguage('en'); t.after(() => setLanguage('zh'));
+  const root = new Element('section'); let result = 'aborted_mass_removal';
+  const page = createQuotationSyncStatus({ root, document: { createElement: tag => new Element(tag) },
+    get: async () => ({ enabled: false, status: { last_attempt: { result, sheets: [{ title: 'Sheet A', result }] } } }) });
+  await page.start({ quotation_sync: true });
+  assert.match(root.textContent, /Quotation Sync · Schedule: Off.*Stopped: too many removals/);
+  assert.doesNotMatch(root.textContent, /[：，。；（）、]/u);
+  setLanguage('zh'); page.paint(); assert.match(root.textContent, /Sheet A（/);
+  setLanguage('en'); page.paint();
+  assert.doesNotMatch(root.textContent, /[\u4e00-\u9fff]/u);
+  result = 'new_code'; await page.load(); assert.match(root.textContent, /new_code/); page.dispose();
+});
 test('Worker page shows all quotation results, refreshes and disposes; readonly never fetches or shows row', async () => {
   const iso = '2026-11-06T12:00:00Z';
   for (const enabled of [false, true]) {

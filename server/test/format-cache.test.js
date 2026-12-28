@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
@@ -51,9 +51,10 @@ test('MVR-T13 updated output retains local timezone and invalid input handling',
 test('MVR-T13 private Pacific formatter reuses its instance and retains RangeError', async () => {
   // Exercise the private helper without widening the production export surface.
   const source = await readFile(new URL('../../web/data-status.js', import.meta.url), 'utf8');
-  const helper = source.slice(source.indexOf('let pacificFormatter;'), source.indexOf('export function createDataStatus'));
+  const helper = source.slice(source.indexOf('const pacificFormatters ='), source.indexOf('export function createDataStatus'));
   let constructions = 0;
-  const context = { Intl: { DateTimeFormat: function (...args) {
+  let language = 'zh';
+  const context = { getLanguage: () => language, tr: (zh, en) => language === 'en' ? en : zh, Intl: { DateTimeFormat: function (...args) {
     constructions++; return new Intl.DateTimeFormat(...args);
   } } };
   const pacificTime = vm.runInNewContext(`${helper}\npacificTime`, context);
@@ -67,6 +68,9 @@ test('MVR-T13 private Pacific formatter reuses its instance and retains RangeErr
     assert.throws(() => pacificTime('invalid'), { name: 'RangeError', message: 'Invalid time value' });
   }
   assert.equal(constructions, 1);
+  language = 'en';
+  assert.equal(pacificTime('2026-01-12T00:00:00Z'), new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date('2026-01-12T00:00:00Z')));
+  pacificTime('2026-07-12T23:59:00Z'); assert.equal(constructions, 2);
 });
 
 test('MVR-T13 format module lazily constructs one formatter per option combination', async t => {
@@ -83,4 +87,14 @@ test('MVR-T13 format module lazily constructs one formatter per option combinati
     fresh.formatUpdated('2026-07-12T23:59:00Z');
   }
   assert.equal(numbers, 2); assert.equal(dates, 1);
+});
+
+ test('LT-T3 compact Pacific timestamps', async () => {
+  const { formatTopUpdated } = await import('../../web/format.js');
+  const a = '2026-12-27T19:27:00Z', b = '2026-12-24T19:27:00Z';
+  assert.equal(formatTopUpdated(a, '2026'), '12/27 11:27');
+  assert.equal(formatTopUpdated([a, b], '2026'), '12/24\u201312/27');
+  assert.equal(formatTopUpdated([a, '2026-12-27T20:27:00Z'], '2026'), '12/27');
+  assert.equal(formatTopUpdated(a, '2027'), '2026/12/27 11:27');
+  assert.equal(formatTopUpdated(null, '2026'), '\u2014');
 });

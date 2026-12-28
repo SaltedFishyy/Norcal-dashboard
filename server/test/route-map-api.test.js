@@ -164,7 +164,7 @@ test('route-map API unexpected exceptions are hidden and logs contain only statu
 });
 
 const assets = [
-  ...['map-view', 'map-panel', 'map-state', 'map-text'].map(name => [ '/' + name + '.js', name + '.js', 'text/javascript', 'web']),
+  ...['map-view', 'map-legend', 'map-legend-filter', 'map-panel', 'map-state', 'map-text'].map(name => [ '/' + name + '.js', name + '.js', 'text/javascript', 'web']),
   ['/vendor/protomaps-leaflet/protomaps-leaflet.js', 'protomaps-leaflet.js', 'text/javascript', 'protomaps'],
   ['/map', 'map.html', 'text/html', 'web'], ['/map.js', 'map.js', 'text/javascript', 'web'],
   ['/route-colors.js', 'route-colors.js', 'text/javascript', 'web'],

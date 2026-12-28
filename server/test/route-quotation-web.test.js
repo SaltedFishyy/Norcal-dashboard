@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -7,6 +8,7 @@ import { openRouteDetail } from '../../web/route-detail.js';
 import { zipDetails } from '../../web/map-view.js';
 import { createMapPanel } from '../../web/map-panel.js';
 import { isStaticPath } from '../src/api/static-files.js';
+import { setLanguage } from '../../web/i18n.js';
 
 class Element {
   constructor(tag, doc) { this.tag = tag; this.ownerDocument = doc; this.children = []; this.listeners = {}; this.attributes = {}; this.style = {}; this.textContent = ''; }
@@ -32,7 +34,7 @@ function fixture(t) {
     getElementById: id => walk(doc.body).find(node => node.id === id) || nodes[id] };
   doc.body = new Element('body', doc);
   globalThis.document = doc;
-  t.after(() => { globalThis.document = previous.document; globalThis.fetch = previous.fetch; });
+  t.after(() => { doc.body.children.find(node => node.tag === 'dialog' && node.open)?.close(); globalThis.document = previous.document; globalThis.fetch = previous.fetch; });
   return { doc, nodes, add: id => nodes[id] = new Element('div', doc) };
 }
 const route = { route_id: 123, route_name: 'MOCK-001', station: 'MOCKA' };
@@ -45,6 +47,36 @@ const data = () => ({ ...route,
   upcoming: [{ effective_from: '2026-12-01', postal_codes: ['00123', '00987'] }], updated_at: '2026-11-01T12:00:00Z',
 });
 const reply = (status, body) => ({ status, json: async () => body });
+
+test('EN-T3b2 price dialog repaints pending, loaded and error states without requests', async t => {
+  const { doc } = fixture(t), source = doc.createElement('button'); t.after(() => setLanguage('zh'));
+  let release, calls = 0; globalThis.fetch = () => { calls++; return new Promise(resolve => { release = resolve; }); };
+  const pending = openPriceDetail(route, source, { highlightZip: '00123' }), dialog = doc.body.children[0];
+  const check = () => {
+    const original = allText(dialog), count = calls; dialog.scrollTop = 42;
+    setLanguage('en'); assert.doesNotMatch(allText(dialog), /\p{Script=Han}/u); assert.equal(calls, count);
+    assert.equal(dialog.open, true); assert.equal(dialog.scrollTop, 42);
+    setLanguage('zh'); assert.equal(allText(dialog), original);
+  };
+  check(); const quotation = data(); quotation.groups[0].remarks = 'Original note'; release(reply(200, quotation)); await pending;
+  check(); setLanguage('en'); assert.match(allText(dialog), /Original note/);
+  assert.equal(walk(dialog).find(n => n.className === 'price-group price-group-highlight').scrolled, undefined); setLanguage('zh');
+  globalThis.fetch = async () => { calls++; return reply(503, {}); }; await openPriceDetail(route, source); check();
+  setLanguage('en'); globalThis.fetch = async () => { calls++; return reply(200, quotation); };
+  await walk(dialog).find(n => n.textContent === 'Retry').listeners.click(); assert.match(allText(dialog), /Original note/);
+  dialog.close(); const closed = allText(dialog), count = calls; setLanguage('zh'); assert.equal(allText(dialog), closed); assert.equal(calls, count);
+});
+
+test('English price dialog translates loaded, empty and error states', async t => {
+  const { doc } = fixture(t), source = doc.createElement('button');
+  setLanguage('en'); t.after(() => setLanguage('zh'));
+  const quotation = data(); quotation.weight_bands[0] = { code: 'band0', label_zh: '重量', label_en: 'Weight' };
+  for (const response of [reply(200, quotation), reply(200, { ...quotation, groups: [] }), reply(503, {})]) {
+    globalThis.fetch = async () => response; await openPriceDetail(route, source);
+    for (const node of walk(doc.body)) for (const value of [node.textContent, node.title, node.attributes.title, node.attributes['aria-label']])
+      if (value) assert.doesNotMatch(value, /\p{Script=Han}/u);
+  }
+});
 
 test('RQ-T3 USD formatting and stable price sort preserve missing values at the end', () => {
   for (const value of [null, undefined, NaN, Infinity, -Infinity, '1', false]) assert.equal(formatPrice(value), '—');

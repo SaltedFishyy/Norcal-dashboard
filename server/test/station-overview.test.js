@@ -1,3 +1,4 @@
+import { setLanguage } from '../../web/i18n.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -40,6 +41,25 @@ test('comparison and rounded change text', () => {
   assert.equal(compareSummaries(current, { volume: 0, pph: null, routes: 0 }).volume, null);
   assert.equal(changeText(0.007), '↑ 0.7%'); assert.equal(changeText(-0.032), '↓ 3.2%');
   assert.equal(changeText(-0.0001), '持平'); assert.equal(changeText(null), null);
+});
+test('overview renders English and retains distinct volume labels', t => {
+  const original = globalThis.document;
+  globalThis.document = { createElement: tag => new Node(tag) };
+  t.after(() => { setLanguage('zh'); if (original === undefined) delete globalThis.document; else globalThis.document = original; });
+  setLanguage('en');
+  const view = renderStationOverview({ summary: summarizeRows([rows[0]]) });
+  updateStationComparison(view, { day: '2026-12-22', volume: 0, pph: 0, routes: 1 });
+  const nodes = flatten(view.content);
+  assert.ok(nodes.some(node => node.textContent === 'Total Volume'));
+  assert.ok(nodes.some(node => node.textContent.includes('1 route shows Pickup Volume (DMS)')));
+  assert.equal(view.notes.routes.textContent, '+1 route · vs 12/22');
+  updateStationComparison(view, { day: '2026-12-24', volume: 0, pph: 0, routes: 0 });
+  assert.equal(view.notes.routes.textContent, 'No change · vs 12/24');
+  assert.doesNotMatch(flatten(view.content).map(node => node.textContent).join(''), /[：，。；（）、]/u);
+  assert.equal(changeText(0), 'No change');
+  setLanguage('zh');
+  updateStationComparison(view, { day: '2026-12-24', volume: 0, pph: 0, routes: 0 });
+  assert.equal(view.notes.routes.textContent, '较 12/24 不变');
 });
 test('render and update comparison without rebuilding content', t => {
   const original = globalThis.document;

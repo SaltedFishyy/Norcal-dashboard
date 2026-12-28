@@ -1,3 +1,9 @@
+import './map-language-switch.test.js';
+import './english-layout.test.js';
+import './theme-toggle.test.js';
+import './i18n.test.js';
+import './map-english.test.js';
+import './theme.test.js';
 ﻿import './config.test.js';
 import './session.test.js';
 import './cli.test.js';
@@ -24,6 +30,7 @@ import './response-compression.test.js';
 import './route-map-web.test.js';
 import './basemap-file.test.js';
 import './map-state.test.js';
+import './map-legend-filter.test.js';
 import './difficulty.test.js';
 
 import './districts-file.test.js';
@@ -61,6 +68,7 @@ import './warehouse-api.test.js';
 import './warehouse-store.test.js';
 import './warehouse-setup.test.js';
 import './warehouse-web.test.js';
+import './warehouse-language.test.js';
 
 import './district-db.test.js';
 import './route-quotation-db.test.js';

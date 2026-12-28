@@ -1,3 +1,4 @@
+import '../../web/i18n.js';
 import { difficultyColor, difficultyLevel } from '../../web/difficulty.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { startApiServer } from '../src/api/server.js';
 import { createRequestHandler } from '../src/api/app.js';
 import { createStaticReader, isStaticPath } from '../src/api/static-files.js';
 import { gunzipSync } from 'node:zlib';
-import { formatValue, formatNumber, formatUpdated, pageState, difficultyTone, appendTechnical, PRODUCT_NAME, profileText } from '../../web/format.js';
+import { formatValue, formatNumber, formatUpdated, formatTopUpdated, pageState, difficultyTone, appendTechnical, PRODUCT_NAME, profileText } from '../../web/format.js';
 
 const webDir = fileURLToPath(new URL('../../web/', import.meta.url));
 const assets = [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'],
@@ -238,8 +239,8 @@ test('T7 page states cover loading, success, no data and sanitized errors', () =
 test('T7 frontend structure and safe rendering use no external resources', async () => {
   const sources = await Promise.all(assets.map(([, filename]) => fs.readFile(path.join(webDir, filename), 'utf8')));
   const [html, css, app] = sources;
-  assert.ok(html.includes('<title>线路档案 · 美西运营看板</title>'));
-  assert.ok(html.includes('<h1 class="sr-only">线路档案</h1>'));
+  assert.match(html, /<title\b[^>]*>线路档案 · 美西运营看板<\/title>/);
+  assert.match(html, /<h1 class="sr-only"[^>]*>线路档案<\/h1>/);
   assert.match(html, /lang="zh-CN"/);
   for (const id of ['profile-station', 'profile-district', 'updated', 'total', 'profile-dsp', 'profile-zip-form', 'profile-zip-result', 'profile-routes', 'route-detail', 'detail-content']) assert.ok(html.includes(`id="${id}"`));
   assert.doesNotMatch(html, /<table>|<dialog id="route-detail"/);
@@ -313,7 +314,7 @@ test('T7 app renders name order and text safely, and handles retries and failure
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.profiles.attributes['aria-busy'], 'false');
   assert.equal(elements.updated.title, iso);
-  assert.equal(elements.updated.textContent, formatUpdated(iso));
+  assert.equal(elements.updated.textContent, formatTopUpdated(iso));
   assert.equal(elements.total.textContent, '2 \u6761');
   const rendered = elements['profile-routes'].children;
   assert.equal(rendered.length, 2);
@@ -489,6 +490,6 @@ test('technical information uses text nodes and titles share the product name', 
   assert.doesNotMatch(profileText.scrapeHint, /npm|--station/);
   const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
   const mapHtml = await fs.readFile(new URL('../../web/map.html', import.meta.url), 'utf8');
-  assert.ok(html.includes(`<title>线路档案 · ${PRODUCT_NAME}</title>`));
-  assert.ok(mapHtml.includes(`<title>线路地图 · ${PRODUCT_NAME}</title>`));
+  assert.ok(html.includes(`>线路档案 · ${PRODUCT_NAME}</title>`));
+  assert.ok(mapHtml.includes(`>线路地图 · ${PRODUCT_NAME}</title>`));
 });

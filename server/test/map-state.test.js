@@ -511,6 +511,8 @@ test('MVR-P4 polygon constants match the daytime basemap specification', () => {
   assert.deepEqual(POLYGON_STYLE, {
     normal: { fillOpacity: .34, difficultyFillOpacity: .55, priceFillOpacity: .85, color: '#0A101E', opacity: .55, weight: .8 },
     focused: { fillOpacity: .6, color: '#0A101E', opacity: .6, weight: .8 },
+    filterMatch: { fillOpacity: .6, color: '#0A101E', opacity: .9, weight: 1.4 },
+    filteredOut: { fillOpacity: .05, color: '#0A101E', opacity: .3, weight: .6 },
     hover: { fillOpacityIncrease: .2, color: '#ffffff', opacity: 1, weight: 2 },
     selectedRoute: { fillOpacity: .85, color: '#0A101E', opacity: .9, weight: 1.2 },
     selectedZip: { fillOpacity: .9, color: '#334155', opacity: 1, weight: 3 },
@@ -542,7 +544,7 @@ test('MPC price mode uses ZIP price, route maximum and state opacity', async () 
   const features = [{ properties: p }, { properties: { ...p, current_first_0_1lb_price: 2 } }];
   const { groupColors } = assignAllColors(features);
   assert.equal(modeColor(p, 'price', null, groupColors), PRICE_RAMP[0]);
-  assert.equal(modeColor({ current_first_0_1lb_price: null, current_first_0_1lb_price_max: 2 }, 'price', null, groupColors), PRICE_RAMP[3]);
+  assert.equal(modeColor({ current_first_0_1lb_price: null, current_first_0_1lb_price_max: 2 }, 'price', null, groupColors), PRICE_RAMP[9]);
   assert.equal(modeColor({ ...p, current_first_0_1lb_price: null }, 'price', null, groupColors), PRICE_COLORS.none);
   assert.equal(modeColor(p, 'price'), PRICE_COLORS.none);
   for (const [selection, station, dsp] of [[clearSelection(), null, null], [selectRoute(1), null, null],
