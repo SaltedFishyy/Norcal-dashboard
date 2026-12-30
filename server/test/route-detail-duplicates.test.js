@@ -30,6 +30,28 @@ test('different ZIP rows still fail, including nested values, keys and array ord
   assert.equal(route.zips.length, 4);
 });
 
+test('ZIP rows differing only in postalCodeTag retain first rows and match header count', () => {
+  const first = ['00123', '00456', '00789', '00012'].map((postalCode) => ({ postalCode, postalCodeTag: '0', experiencedPph: 10 }));
+  const rows = [...first, ...first.map((row) => ({ ...row, postalCodeTag: '1' }))];
+  const data = input(rows);
+  data.headerBody.data.postalCodeNum = 4;
+  const { route, warnings } = transformRouteDetail(data, metadata);
+  assert.deepEqual(route.zips.map((zip) => zip.postal_code), first.map((row) => row.postalCode));
+  assert.deepEqual(route.zips.map((zip) => zip.postal_code_tag), ['0', '0', '0', '0']);
+  route.zips.forEach((zip, index) => assert.strictEqual(zip.raw, first[index]));
+  assert.equal(route.zip_count, 4);
+  assert.equal(route.parse_errors.some(({ field }) => field === 'zip_count'), false);
+  assert.equal(warnings.some(({ field }) => field === 'zip_count'), false);
+});
+
+test('ZIP rows with tag and other differences still fail', () => {
+  const first = { postalCode: '00123', postalCodeTag: '0', experiencedPph: 10 };
+  for (const duplicate of [{ ...first, postalCodeTag: '1', extra: null },
+    { ...first, postalCodeTag: '1', experiencedPph: 11 }]) {
+    throwsDuplicate(() => transform([first, duplicate]), 'Route 内 ZIP 重复');
+  }
+});
+
 test('capacity duplicates merge for lookup while preserving raw rows and rejecting conflicts', () => {
   const first = { postalCode: '00123', receiptQty: 12.25, extra: { a: 1, b: 2 } };
   const duplicate = { extra: { b: 2, a: 1 }, receiptQty: 12.25, postalCode: '00123' };

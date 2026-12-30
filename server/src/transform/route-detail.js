@@ -52,7 +52,9 @@ export function transformRouteDetail({ contentBody, headerBody, capacityBody }, 
       if (!errors.some(({ field }) => field === 'postal_code')) errors.push({ field: 'postal_code' });
     } else {
       if (seen.has(zip.postal_code)) {
-        if (!identical(seen.get(zip.postal_code), raw)) throw new SchemaError('Route 内 ZIP 重复');
+        const { postalCodeTag: firstTag, ...first } = seen.get(zip.postal_code);
+        const { postalCodeTag: currentTag, ...current } = raw;
+        if (!identical(first, current)) throw new SchemaError('Route 内 ZIP 重复');
         continue;
       }
       seen.set(zip.postal_code, raw);
