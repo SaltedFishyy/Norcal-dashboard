@@ -101,3 +101,27 @@ test('CD-AC17 reuse completeRouteDetail, cached/fresh links, limited null and mi
   assert.equal((await db.owner.query('SELECT active_snapshot_id FROM stations')).rows[0].active_snapshot_id, old);
   assert.equal((await db.owner.query('SELECT count(*) FROM station_snapshots')).rows[0].count, '2');
 });
+
+
+test('BR T4 DB sink leaves changed ZIP detail unlinked and never links another route', async () => {
+  const profiles = [row(1), { ...row(2), postal_codes: ['94006'] }], links = [];
+  const versions = { 1: detail(profiles[0]), 2: detail(row(2)) };
+  const client = { end: async () => {}, query: async (sql, args = []) => {
+    if (sql.includes('SELECT id,detail FROM route_detail_versions')) {
+      const value = versions[args[0]];
+      return { rows: value ? [{ id: args[0], detail: value }] : [] };
+    }
+    if (sql.includes('SELECT zip FROM route_detail_zips')) return { rows: versions[args[0]].zips.map(zip => ({ zip })) };
+    if (sql.includes('INSERT INTO station_snapshots')) return { rows: [{ id: 99 }] };
+    if (sql.includes('INSERT INTO snapshot_routes')) links.push({ route: args[1], detail: args[5] });
+    if (sql.includes('SELECT status FROM scrape_runs')) return { rows: [{ status: 'running' }] };
+    if (sql.includes('SELECT active_snapshot_id FROM stations')) return { rows: [{ active_snapshot_id: null }] };
+    if (sql.includes('SELECT status FROM station_snapshots')) return { rows: [{ status: 'pending' }] };
+    return { rows: [] };
+  } };
+  const sink = createDbBatchSink({ connect: async () => client, requestedStations: ['SFO01'] });
+  await sink.startRun(state());
+  await sink.activateStationSnapshot({ station: 'SFO01', stationSnapshot: snapshot(profiles), processedIds: new Set([1]) });
+  assert.deepEqual(links, [{ route: 1, detail: 1 }, { route: 2, detail: null }]);
+  await sink.finishRun({ record: finalRecord });
+});

@@ -7,7 +7,7 @@ export const record = (station, id) => ({ roadAreaId: id, roadAreaName: `MOCK-${
 export function stationPage({ lists = { SFO01: [record('SFO01', 1)], MFR01: [record('MFR01', 2)] },
   missingStations = [], menuVisible = true, closeMenu = true, closeChangesHeader = false, english = false, original = 'SFO01', switchStatus = 200, headerChanges = true, menuCount = 1, switchTimeout = false,
   listStatus = 200, missingTable = false, headerCount = 1, mutateBody = value => value, waitEvent,
-  headerState, automaticListMissed = false, automaticListStatus = listStatus, networkIdleTimeout = false } = {}) {
+  headerState, automaticListMissed = false, automaticListStatus = listStatus, networkIdleTimeout = false, v2 = false, stationFilter, formButtons = 1 } = {}) {
   const page = new EventEmitter(), events = [], listeners = [];
   let menuOpen = false;
   let station = original, pageNum = 1, querySize = 10, launches = 0, closed = false, requests = 0, elapsed = 0;
@@ -20,12 +20,16 @@ export function stationPage({ lists = { SFO01: [record('SFO01', 1)], MFR01: [rec
   };
   const list = (status = listStatus) => {
     const all = lists[station] || [], data = { records: all.slice((pageNum - 1) * querySize, pageNum * querySize), total: all.length, current: pageNum, size: querySize };
-    emit('dlvs-dataApi/roadAreaPortrait/home/frontPage/queryList/pagination', status,
-      mutateBody({ success: true, data }, station, pageNum), 'POST', { pageNum, pageSize: querySize });
+    if (v2) { data.list = data.records; delete data.records; }
+    const query = { pageNum, pageSize: querySize };
+    if (stationFilter !== undefined) query.transitStationCodeList = typeof stationFilter === 'function' ? stationFilter(station) : stationFilter;
+    emit(`dlvs-dataApi/${v2 ? 'roadAreaPortraitV2/home' : 'roadAreaPortrait/home/frontPage'}/queryList/pagination`, status,
+      mutateBody({ success: true, data }, station, pageNum), 'POST', query);
   };
   const locator = (selector, target) => ({
-    count: async () => selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? 0 : selector.includes('menu-item') ? (selector.endsWith(':visible') ? (menuOpen && menuVisible ? Object.keys(lists).length : 0) : missingStations.includes(target) ? 0 : menuCount)
+    count: async () => selector === 'form.search-form-section' ? Number(v2) : selector.startsWith('button:visible') ? formButtons : selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? 0 : selector.includes('menu-item') ? (selector.endsWith(':visible') ? (menuOpen && menuVisible ? Object.keys(lists).length : 0) : missingStations.includes(target) ? 0 : menuCount)
       : selector === 'header .dbu-web-main-dropdown-trigger span.groupCheck' ? (headerState?.(station, elapsed)?.count ?? headerCount) : 1,
+    locator: value => locator(value),
     innerText: async () => headerState?.(station, elapsed)?.text ?? station, first: () => locator(selector, target), nth: () => locator(selector, target),
     filter: filter => filter.hasText?.source?.includes('[A-Z]') ? { count: async () => menuOpen && menuVisible ? Object.keys(lists).length : 0 } : locator(selector, filter.hasText?.source?.replace(/^\^\\s\*/, '').replace(/\\s\*\$$/, '')),
     isEnabled: async () => true, isVisible: async () => headerState?.(station, elapsed)?.visible ?? true, getAttribute: async () => null,
@@ -38,7 +42,7 @@ export function stationPage({ lists = { SFO01: [record('SFO01', 1)], MFR01: [rec
     },
     click: async () => {
       if (closed) throw new Error('closed');
-      events.push(`click:${selector}`);
+      events.push(`click:${!v2 && selector.startsWith('button:visible') ? 'query' : selector}`);
       if (selector === 'header .dbu-web-main-dropdown-trigger') {
         if (!menuOpen) menuOpen = true; else if (closeMenu) menuOpen = false;
         if (!menuOpen && closeChangesHeader) station = 'RNO01';
@@ -57,7 +61,7 @@ export function stationPage({ lists = { SFO01: [record('SFO01', 1)], MFR01: [rec
         } else list(automaticListStatus);
       } else if (selector.includes('select-option')) { querySize = 100; }
       else if (selector.includes('next-btn')) { pageNum++; list(); }
-      else if (selector === 'query') { pageNum = 1; list(); }
+      else if (selector === 'query' || selector.startsWith('button:visible')) { pageNum = 1; list(); }
     },
   });
   page.locator = locator; page.getByText = () => locator('expand'); page.getByRole = (_, { name }) => ({ ...locator('query'), count: async () => Number(english ? name.test('Search') : name.test('查询')) });
@@ -78,7 +82,7 @@ export function stationPage({ lists = { SFO01: [record('SFO01', 1)], MFR01: [rec
 export function batchFixture(pageOptions = {}) {
   const h = stationPage(pageOptions), files = [], saves = [], logs = [], signals = new EventEmitter(), details = {}, snapshots = {};
   let state = null, active = 0, maxActive = 0;
-  const run = overrides => runStationsBatch({ args: ['--stations', Object.keys(h.lists).join(',')], env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction' },
+  const run = overrides => runStationsBatch({ args: ['--stations', Object.keys(h.lists).join(',')], env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     acquireLock: async () => async () => {},
     log: value => logs.push(value), errorLog: value => logs.push(value), signals, sessionExists: async () => {}, boundaryReader: async () => null,
     session: (options, callback) => withPortraitPage({ ...options, browserType: h.browserType }, callback),

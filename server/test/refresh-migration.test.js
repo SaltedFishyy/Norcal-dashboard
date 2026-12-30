@@ -62,7 +62,7 @@ test('refresh scoped dual batch writes ui trigger and configured skips to DB', {
   await fs.writeFile(districtsPath, JSON.stringify({ schema_version: 1, districts: [{ id: 'first', name_zh: 'first', name_en: 'first',
     stations: ['SFO01', 'MFR01'], scrape_disabled: { MFR01: 'disabled' } }] }));
   assert.equal(await h.run({ args: ['--scope', 'district:first', '--trigger', 'ui'], districtsPath,
-    env: { DMS_BASE_URL: 'https://example.invalid', DB_DUAL_WRITE: '1' },
+    env: { DMS_BASE_URL: 'https://example.invalid', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     dbSinkFactory: metadata => createDbBatchSink({ ...metadata,
       connect: () => connectDb('NC_TEST_DB_SCRAPER_URL', { schema: db.schema }) }) }), 0);
   const row = (await db.reader.query('SELECT trigger,scope FROM v_runs')).rows[0];

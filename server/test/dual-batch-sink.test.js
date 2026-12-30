@@ -14,7 +14,7 @@ test('SC4 dual sink omits runtime skipped station and retains its active snapsho
   await prior.finishRun({ record: { status: 'completed', end_time: '2026-10-07T00:00:00Z', request_count: 0 } });
   const before = (await db.owner.query("SELECT active_snapshot_id FROM stations WHERE code='MFR01'")).rows;
   const h = batchFixture({ missingStations: ['MFR01'] });
-  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1' },
+  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     dbSinkFactory: metadata => createDbBatchSink({ ...metadata, connect }) }), 0);
   assert.deepEqual((await db.owner.query("SELECT active_snapshot_id FROM stations WHERE code='MFR01'")).rows, before);
   assert.equal((await db.owner.query(`SELECT s.* FROM scrape_run_stations s JOIN scrape_runs r ON r.id=s.run_id
@@ -40,7 +40,7 @@ test('dual sink preserves JSON results, action order and fixed safe errors inclu
 test('CD-AC18 dual batch missing/invalid configuration makes zero DMS requests', async () => {
   for (const value of [undefined, 'invalid']) {
     const h = batchFixture();
-    assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', NC_DB_SCRAPER_URL: value } }), 1);
+    assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1', NC_DB_SCRAPER_URL: value } }), 1);
     assert.equal(h.pageHarness.requests, 0);
     assert.match(h.files.at(-1).record.stop_reason, /:DbStoreError$/);
   }
@@ -48,7 +48,7 @@ test('CD-AC18 dual batch missing/invalid configuration makes zero DMS requests',
 
 test('CD-AC18 synthetic multi-station dual success writes JSON and DB', { skip: dbSkip }, async t => {
   const db = await createTestDb(t), h = batchFixture();
-  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1' },
+  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     dbSinkFactory: metadata => createDbBatchSink({ ...metadata, connect: () => connectDb('NC_TEST_DB_SCRAPER_URL', { schema: db.schema }) }) }), 0);
   assert.deepEqual(h.saves, ['SFO01', 'MFR01']); assert.equal(Object.keys(h.details).length, 2);
   assert.equal((await db.reader.query('SELECT * FROM v_active_snapshots')).rowCount, 2);
@@ -69,7 +69,7 @@ for (const action of ['startRun', 'writeRouteDetail', 'activateStationSnapshot',
       await prior.finishRun({ record: { status: 'completed', end_time: '2026-10-07T00:00:00Z', request_count: 0, batch_request_cap: 0 } });
       oldPointer = (await db.owner.query("SELECT active_snapshot_id FROM stations WHERE code='SFO01'")).rows[0].active_snapshot_id;
     }
-    const result = await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1' },
+    const result = await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
       diagnosticFileOps: { mkdir: async () => {}, rename: async () => {}, rm: async () => {}, writeFile: async (_, data) => diagnostics.push(data) },
       dbSinkFactory: metadata => {
         const sink = createDbBatchSink({ ...metadata, connect: () => connectDb('NC_TEST_DB_SCRAPER_URL', { schema: db.schema }) });
@@ -96,7 +96,7 @@ for (const action of ['startRun', 'writeRouteDetail', 'activateStationSnapshot',
 
 test('CD-AC18 later Station activation failure preserves earlier committed Station', { skip: dbSkip }, async t => {
   const db = await createTestDb(t), h = batchFixture();
-  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1' },
+  assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     dbSinkFactory: metadata => {
       const sink = createDbBatchSink({ ...metadata, connect: () => connectDb('NC_TEST_DB_SCRAPER_URL', { schema: db.schema }) });
       const activate = sink.activateStationSnapshot;

@@ -172,13 +172,14 @@ npm run dms:scrape-stations -- [--stations SFO01,SMF01,...] [--max-routes-per-st
 |---|---|---|
 | `ROUTE_DETAIL_BATCH_DELAY_MS` | 多站点命令默认 **2000**（下限 2000）；单站点 `dms:scrape-route-details` 仍默认 4000 | Route 间隔。`.env` 设置时两个命令都使用该值 |
 | `STATION_BATCH_DELAY_MS` | **15000**（下限 10000） | Station 间隔 |
-| `MAX_ROUTE_DETAIL_REQUESTS` | 30 | 单条 Route 详情请求上限，沿用 RD4 |
-| `STATION_REQUEST_BASE` | 80 | 每个 Station 的固定开销上限（切站约 20、列表若干），用于计算 Station cap |
-| `STATION_REQUEST_PER_ROUTE` | 22 | 每条要抓取的 Route 的请求额度（实测约 16，留余量） |
+| `MAX_ROUTE_DETAIL_REQUESTS` | 40（2026-12-29 前 30） | 单条 Route 详情请求上限，沿用 RD4 |
+| `STATION_REQUEST_BASE` | 120（2026-12-29 前 80） | 每个 Station 的固定开销上限（切站约 20、列表若干），用于计算 Station cap |
+| `STATION_REQUEST_PER_ROUTE` | 35（2026-12-29 前 22） | 每条要抓取的 Route 的请求额度（实测约 16，留余量） |
 | `MAX_MULTI_STATION_BATCH_REQUESTS` | 12000 | 整个批次 `/prod-api/` 的绝对上限 |
 
 - **per-station cap**（动态）= `STATION_REQUEST_BASE + STATION_REQUEST_PER_ROUTE × 本站列表 total + (页数 − 1) × 5`。拿到第 1 页之前，用 `STATION_REQUEST_BASE` 作为临时上限；第 1 页验证后，用响应中的 `total` 计算正式上限，此后不再改变（2026-10-06 Claude 澄清：用 `total` 而不用“需要抓取数”，因为多页时后面的页还没加载就无法知道需要抓取数；这个上限较宽，但仍然有上限）。超过 → `LoadLimitError`，停止。
 - **whole-batch cap**：已处理 Station 的 cap 之和，不超过 `MAX_MULTI_STATION_BATCH_REQUESTS`；任一超过 → 停止。
+- 2026-12-29 起，拿到线路总数后，每站列表请求上限为线路数 + 6（见 BR 一节）。
 - 原有的 per-route cap 不变。列表请求上限改为按 Station 计算：每个 Station `MAX_PAGE_LOADS_PER_STATION`（默认 3）+ 切站自动列表 1 次 + 额外页数，**再加上 RD3-14 的规则：本 Station 每使用一次 L5（按名称筛选）增加 2**。（2026-10-06 Claude 澄清：多站点沿用 RD3-14 的 L5 额度规则，不取消）
 
 ## 10. 停止条件（任何一个都停止整个批次，不进入下一个 Station）
@@ -328,3 +329,94 @@ SC4（Product Owner 2026-11-05）：目标菜单项数量为 0，且可见 `li.d
 - 新增合成测试覆盖标签起始抓取与恢复、非法起始值、缺项 / 重复 / 确认失败、完成与停止状态保留、标签起始的 SC4 缺站，以及标签正则字符转义。原有测试断言未改；定向测试 70/70 通过。
 - 按 brief 执行 `node --test server/test/`，不加载 `.env`：835 项，777 passed、56 skipped、2 failed。失败为 CD-AC30 / CD-AC31，均报“未配置 NC_TEST_DB_*”；全量通过条件尚未满足，留待 Claude 本机运行。日志 `.handoff/SC5-tests.log`、`.handoff/SC5-targeted-tests.log`。`git diff --check` 通过，仅 LF/CRLF 提示；项目无 lint / build scripts。
 - 本轮未读取 `.env`、真实 runtime 或 session，未访问 DMS、重启服务、新增依赖、commit、push 或部署；保留工作区已有改动。
+
+## 空白页面诊断和修复（BR）— Product Owner 2026-12-29
+
+状态：**已完成并提交；列表版和详情抓取都已在真实 DMS 上实测。默认仍只更新列表，旧详情的更新方式待 Product Owner 决定**。Product Owner 经讨论会话要求修好 DMS 自动更新（“交给它修”）。只修更新，不加新字段。同步到 3100 使用的目录、重启、提交、推送、发布都另等 Product Owner 直接确认。
+
+**现象：** 2026-12-28 17:00 起，五个片区 3 轮全部停在第一个站点的“每页条数”。截图：已登录，页头正确，没有标签页，内容区空白。
+
+**已查证（worker 日志和运行记录）：**
+- 正常时，打开路区画像页后、切换站点前就会自动发出一次列表请求；12/21–12/27 成功的每次都有。
+- 12/28 的 15 次运行，切换站点前的列表请求都是 0。所以页面很可能从打开时就是空白，不是切换站点造成的。“切换后重新打开路区画像”的假设不成立，不按它修改。
+- 每次运行 38 个请求，切换站点一步 13 个（正常 21 个）；没有登录失效、429 或 5xx 的停止原因。
+- 12/25–12/27 的停止是另一类：单个站点持续几十分钟到几小时，或打开页面时出错，时间上像是电脑睡眠；未查证。
+
+**空白的原因（2026-12-29 已实测）：** DMS 把路径前缀从 `/gofo-site/` 换成 `/gofo-dlvs/`（现为 `/gofo-dlvs/report/reportCenter/areaDepiction`）。Product Owner 改了两份 `.env` 的 `DMS_BASE_URL`，讨论会话重启 3100 后试刷凤凰城（run `ecf8fe49…`，10:00–10:01 PT）：页面和列表已正常显示，没有写入数据。
+
+**新的停止点（同一次试刷）：**
+- “查询”按钮匹配到 2 个，批次停在 PHX01。
+- 列表已显示，但列表请求计数为 0。很可能列表接口路径也变了，未确认。
+- PHX01 用了 34 个请求；切回原站点时整批到 81，超过读到列表总数前的临时上限 80，原站点没有恢复。
+
+**单站诊断结果（FLG01，2026-12-29 10:08 PT，run `ea1c13e2…`，没有写入数据）：** DMS 的路区画像换成了 V2 版。
+- **两个“查询”按钮：** 一个在上方总览筛选区（`.global-filter-bar`），一个在列表筛选表单（`form.search-form-section`）。程序要点后者。
+- **列表接口：** `/roadAreaPortraitV2/home/queryList/pagination`；行数据从 `data.records` 改为 `data.list`；请求里现在总是带 `transitStationCodeList`（内容未知）。
+- **难度字段：** `roadAreaDifficulty` 从文字（如“B级 中”）变成数字，`roadAreaDifficultyCode` 和 `roadAreaDifficultyManualName` 没有了。对应关系确认前，程序遇到数字难度要停下，不写入，避免难度被悄悄清空。
+- **请求数：** 打开页面 19 个，切换站点一次 33 个（原来约 21 个），改每页条数 1 个。
+- 详情页接口和弹窗还没看到，要等列表通过后再诊断。
+
+**只读探测结果（PHX01，2026-12-29 10:38 PT，没有写入数据，原站点已恢复）：**
+- **站点筛选：** `transitStationCodeList` 是 1 个站点编号（PHX01 = 114），和每一行的 `stationId` 一致。核对规则：每一行都是目标站点，而且每一行的 `stationId` 都等于筛选值，才接受。
+- **难度数字 = 原来的难度代码**，30 条线路逐条对照页面文字：0 = D级 极易，1 = C级 易，2 = B级 中，3 = A级 难。4 = S级 极难来自旧数据的代码，这次没有遇到。`roadAreaDifficultyManual` 用同一套数字（1 条：3 = A级 难）。
+- **详情入口变了：** 每行不再有“画像详情”文字，改成眼睛和书本两个图标，所以详情定位失败。
+- **请求数：** 打开 32，切换 33，读列表 2，切回 33，共 100（不含详情）。
+
+**详情页只读探测（PHX01 一条有 7 个 ZIP 的线路，2026-12-29 10:57–11:01 PT，没有写入数据）：**
+- **入口：** 行内按钮 `aria-label="画像详情"`。点击后不弹窗，在列表页内展开（`.has-inline-detail`），左边是线路栏（每页 20 条）。返回按钮是 `.rd-back-btn`。
+- **打开一条线路：** 17 个请求，其中 15 个左右是详情请求，1 个是列表请求。
+- **路区难易度的“详情 >”：** 弹窗“标签详情”，接口 `roadAreaPortraitV2/roadArea/detail/tagDetailHeader` 和 `tagDetailContent`，请求体都是 `roadAreaId`。3 个请求。
+- **业务属性-产能的“详情>”：** 弹窗“业务属性（产能）- 详情”，接口 `capacityDetailHeader` 等。7 个请求。“按日期 / 按邮编”仍是单选按钮。
+- **ZIP 难度：** `postalCodeDifficultyName` / `postalCodeDifficultyCode`（数字）。
+- **字段变化：** 旧的 `experiencedPph` 不在了，表格同一位置现在是“熟手PPH（妥投）”（`experiencedDeliveredPph`）。每个 ZIP 不再返回安全度和首单里程（改为首单时长）；看板不显示每个 ZIP 的这两项。
+- **切回站点会被打开的弹窗挡住**，所以正式抓取要先关弹窗再切站。
+
+**单站完整抓取（FLG01，2026-12-29 11:38 PT，run `0feda898…`，已写入 FLG01 的数据）：**
+- 从 PHX01 切到 FLG01，1 条线路、4 个 ZIP 全部抓完，完整性检查通过，JSON 和数据库都已写入。4 个 ZIP 的件量合计 1504，等于线路总量。
+- 本站 65 个请求（上限 102），详情 29 个（上限 30），列表 4 个（上限 4）。
+- 抓完后切回原站点时超过整批上限（107 / 102），原站点没有恢复，批次以 `LoadLimitError` 停止。数据不受影响。
+- 只验证了 1 条线路；同一站点连续抓多条线路，要等上限调整后才能在真实 DMS 上验证。
+
+**Product Owner 决定（2026-12-29，经讨论会话）：**
+1. 先恢复列表数据，详情随后继续。
+2. 请求上限：单条线路详情 30 → 40；每条线路 22 → 35；每站固定 80 → 120；每站列表 4 → 线路数 + 6。实测后如果还不够，先报告，不再自行上调。
+3. 熟手 PPH 改用“熟手PPH（妥投）”。
+
+**只更新列表（BR-T4）：** 环境变量 `DMS_CAPTURE_ROUTE_DETAILS`：`1` 抓详情，`0` 或不设 = 只更新列表（目前默认）。命令行写了 `--refresh` 或 `--max-routes-per-station` 时仍抓详情。
+- 有完整详情缓存的线路照旧跳过；没有缓存或缓存失效（如邮编变化）的线路也不抓，记入 Station summary 的 `detail_skipped_routes`（`no_cache` / `cache_invalid`），站点为 `limited`，新 snapshot 的详情关联留空。旧详情不删除、不覆盖。完整性校验没有放宽。
+- 只更新列表时，站点上限不加每条线路的额度（即 120）。
+- 详情验证通过后，把默认值改回抓详情。
+
+**列表版实测（2026-12-29 12:10–12:12 PT）：** PHX01（30 条线路，页头本来就在 PHX01，没有切换）、TUC01（6 条）和 PRC01（2 条，都要切换）全部 `completed`，8 + 30 条线路都沿用缓存详情。切换的站点每站 35 个请求（上限 120）、列表 3 个；整批 135 / 240；已切回原站点 PHX01。
+
+**难度 4：** PRC01-001 的 `roadAreaDifficultyManual` = 4，列表页面和详情接口都写“S级 极难”，对应关系已核对。
+
+**技术选择：** 熟手 PPH 取“熟手PPH（妥投）”（`experiencedDeliveredPph`）；只在 `server/src/transform/detail-page.js` 的一个常量里。出错时先关弹窗、返回列表，再切回原站点。
+
+**验收标准：**
+- BR-AC1 真实 DMS 上一个需要切换的站点能完整抓完。**满足**（FLG01）。
+- BR-AC2 页面正常时行为不变。自动测试满足；多线路站点待真实验证。
+- BR-AC3 页面空白时明确失败，不写入错误站点的数据。自动测试满足。
+- BR-AC4 有测试，`npm test` 和 `git diff --check` 通过。**满足**（1608 项）。
+
+| 任务 | 内容 | 状态 |
+|---|---|---|
+| BR-T1 | 失败时保存页面诊断（路径、标签页、容器、请求状态；不含 token、参数、请求内容和人名） | Done（1 轮修复），已提交 |
+| BR-T2 | 用一个小站点在真实 DMS 上试一次，确认原因 | Done |
+| BR-T3a | 列表支持 V2：接口、按钮、行数据、请求计数；数字难度先停下 | Done，已提交（真实 DMS 已验证） |
+| BR-T2b | 只读探测命令 `dms:probe-portrait`：一个站点、一条线路，记录难度数字和详情页，不写业务数据 | Done（1 轮修复），已提交 |
+| BR-T2c / T2d | 探测详情页：入口、弹窗、接口和请求数，只读 | Done（T2c 拆小后由 T2d 完成），已提交 |
+| BR-T3b1 | 列表难度数字对应；探测工具标记清理 | Done，已提交 |
+| BR-T3b2 | 新版详情返回内容转换成原来的格式 | Done，已提交 |
+| BR-T3c1 | 页内详情的打开、等待、点击和返回（原 T3b3 太大，拆成 T3c1–T3c3） | Done，已提交 |
+| BR-T3c2 | 抓取流程接上新版详情页，更新测试 | Done（2 轮修复），已提交 |
+| BR-T3c3 | 出错时先退出详情再切回原站点；补测试 | Done，已提交 |
+| BR-T4 | 调整请求上限；“只更新列表”开关 | Done，已提交（1615 项测试通过，列表版已实测） |
+| BR-T5 | 用多线路站点实测详情抓取，通过后默认改回抓详情 | 实测通过（2026-12-29，TUC01）；默认值未改，等 Product Owner 决定旧详情的更新方式 |
+
+**BR 上线与 BR-T5 实测记录（2026-12-29）**
+
+- 16:50 经 Product Owner 确认，18 个文件同步到 `C:\Users\kenny\Desktop\Norcal-dashboard`；3100 未重启。
+- 17:00 自动更新（只更新列表）：5 个片区、52 个站点、525 条线路全部 `completed`，没有重试，17:21 结束；每站最多 35 个请求；没有缺详情的线路。
+- 17:22 详情实测（`--stations TUC01 --refresh`）：6 条线路全部成功，每条 29 个详情请求（上限 40），整站 215 个请求，并恢复原站点。32 个邮编中 30 个有难度和“熟手PPH（妥投）”；85707、85708 在 DMS 返回的就是空值。各线路的邮编件量合计与线路件量相差不超过 1。其他 544 条详情没有变化。
+- **待决定：** 有完整缓存的线路不会重抓（只有 `--refresh` 会），自动更新也不带 `--refresh`。所以把默认值改回抓详情，只会补新线路或邮编有变化的线路，不会更新旧详情。现有 550 条详情中 526 条是 2026 年 10–11 月抓的。

@@ -60,7 +60,7 @@ test('refresh scoped batch forwards trigger and scope to dual sink without chang
   const sink = Object.fromEntries(['startRun','writeState','writeStationSummary','writeRouteDetail','activateStationSnapshot','finishRun']
     .map(action => [action, async () => {}]));
   assert.equal(await h.run({ args: ['--scope', 'district:first', '--trigger', 'ui'], districtsPath: filename,
-    env: { DMS_BASE_URL: 'https://example.invalid', DB_DUAL_WRITE: '1' },
+    env: { DMS_BASE_URL: 'https://example.invalid', DB_DUAL_WRITE: '1', DMS_CAPTURE_ROUTE_DETAILS: '1' },
     dbSinkFactory: value => { metadata = value; return sink; } }), 0);
   assert.equal(metadata.trigger, 'ui'); assert.deepEqual(metadata.requestedStations, ['SFO01']);
   assert.deepEqual(metadata.scope, { type: 'district', district: 'first', skipped: [{ code: 'MFR01', district: 'first', reason: 'disabled' }] });

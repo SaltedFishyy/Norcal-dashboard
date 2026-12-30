@@ -1,6 +1,9 @@
+import { isListRequestPath } from './portrait-endpoints.js';
 import { NeedsLoginError, SelectorError, LoadLimitError, CircuitBreakerError, CaptureError } from './route-profile-page.js';
 
 import { withPortraitPage, hasVisiblePortraitModal } from './portrait-page.js';
+import { waitForDetailSections, clickSectionControl, goBackToList } from './route-detail-inline.js';
+import { normalizeDetailContent, normalizeDetailHeader, normalizeCapacityContent } from '../transform/detail-page.js';
 const pathname = (url) => new URL(url).pathname;
 
 export function sameRouteId(value, routeId) {
@@ -59,8 +62,7 @@ async function inspectLocatedButton({ page, guarded }, routeName) {
       if (matches.length > 1) return 'duplicate-row';
       if (!matches.length) return null;
       const { row, wrapper } = matches[0];
-      const links = [...row.querySelectorAll('*')].filter(element => visible(element) && element.textContent.trim() === '画像详情');
-      const buttons = links.filter(element => !links.some(other => other !== element && element.contains(other)));
+      const buttons = [...row.querySelectorAll('button')].filter(element => visible(element) && element.getAttribute('aria-label') === '画像详情');
       if (buttons.length > 1) return false;
       if (!buttons.length) return null;
       const button = buttons[0], rect = button.getBoundingClientRect(), viewport = wrapper.getBoundingClientRect();
@@ -266,53 +268,11 @@ async function clickPortraitRow(context, target) {
   }
 }
 
-async function clickSectionDetail(page, guarded, section = '路区难易度', target = 'difficulty') {
-  const modals = page.locator('.dbuMicroSysApp-modal, .dbuMicroSysApp-modal-content, [role="dialog"]');
-  // The first modal may render after the row click resolves. Wait within a bounded window.
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const selected = await guarded(() => modals.evaluateAll((elements, { section, target }) => {
-      const visible = (element) => element.getClientRects().length > 0
-        && getComputedStyle(element).visibility !== 'hidden';
-      const text = (element) => element.textContent.trim();
-      document.querySelectorAll('[data-rd1-target]').forEach((element) => element.removeAttribute('data-rd1-target'));
-      const candidates = elements.filter((element) => visible(element) && text(element).includes('路区画像详情'));
-      const innermost = candidates.filter((element) => !candidates.some((other) => other !== element && element.contains(other)));
-      if (innermost.length === 0) return null;
-      if (innermost.length !== 1) return false;
-      const modal = innermost[0];
-      const labels = [...modal.querySelectorAll('*')].filter((element) => !element.children.length && visible(element)
-        && (section === '路区难易度' ? text(element) === section : text(element).startsWith(section)));
-      if (labels.length === 0) return null;
-      if (labels.length !== 1) return false;
-      for (let parent = labels[0].parentElement; parent && modal.contains(parent); parent = parent.parentElement) {
-        if (parent === modal) return null;
-        // Other sections may already have links while this section is still loading.
-        if (text(parent).includes('基础属性')) return null;
-        // Only innermost text matches count; wrapper nodes can carry the same text as their link.
-        const links = [...parent.querySelectorAll('*')].filter((element) => visible(element) && /^详情\s*>?$/.test(text(element)));
-        const leaves = links.filter((element) => !links.some((other) => other !== element && element.contains(other)));
-        if (!leaves.length) continue;
-        if (leaves.length > 1) return false;
-        leaves[0].setAttribute('data-rd1-target', target);
-        return true;
-      }
-      return null;
-    }, { section, target }));
-    if (selected === false) throw new SelectorError(`${section}详情不唯一`);
-    if (selected === true) {
-      await guarded(() => page.locator(`[data-rd1-target="${target}"]`).click());
-      return;
-    }
-    await guarded(() => page.waitForTimeout(200));
-  }
-  throw new SelectorError(section === '路区难易度' ? '路区画像详情未加载' : `${section}详情未加载`);
-}
-
 export async function captureRouteDetail({ browserType, statePath, baseUrl, station, routeName, pageSize = 100,
   maxListRequests = 3, maxDetailRequests = 30, headless = false, log = () => {} }) {
   return withPortraitPage({ browserType, statePath, baseUrl, station, pageSize,
     maxListRequests, maxDetailRequests, headless, log,
-    listRequestPath: '/roadAreaPortrait/home/frontPage/', needsLoginOn401: true,
+    listRequestPath: isListRequestPath, needsLoginOn401: true,
     validate: () => {
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(routeName || '') || pageSize !== 100
         || !Number.isSafeInteger(maxDetailRequests) || maxDetailRequests < 1) throw new CaptureError();
@@ -343,20 +303,27 @@ export async function captureRouteDetail({ browserType, statePath, baseUrl, stat
 
 export async function captureRouteDetailOnPage(context, { routeName, routeId }) {
     const { page, body, guarded, control, counts } = context;
+    const detailHeaderPending = page.waitForResponse(item => {
+      if (!pathname(item.url()).endsWith('/roadAreaPortraitV2/roadArea/detail/header') || item.request().method() !== 'POST') return false;
+      try { return sameRouteId(item.request().postDataJSON()?.roadAreaId, routeId); } catch { return false; }
+    }, { timeout: 60000 });
+    detailHeaderPending.catch(() => {});
     const location = await control('画像详情', () => clickPortraitRow(context, { routeName, routeId })).catch(error => {
       for (const key of ['click_retry', 'click_wait_reason']) {
         if (context.location?.[key] !== undefined) error[key] = context.location[key];
       }
       throw error;
     });
-    await confirmPortraitRoute(page, routeName, guarded);
+    const detailHeader = await validateResponse(await guarded(() => detailHeaderPending));
+    if (detailHeader?.data?.roadAreaName !== routeName || !sameRouteId(detailHeader?.data?.roadAreaId, routeId)) throw new CaptureError();
+    await waitForDetailSections(context);
     // Both listeners must be installed before the single difficulty-detail click.
     const detailResponse = (endpoint) => page.waitForResponse((item) =>
-      pathname(item.url()).endsWith('/roadAreaPortraitDetails/details/' + endpoint)
+      pathname(item.url()).endsWith('/roadAreaPortraitV2/roadArea/detail/' + endpoint)
       && item.request().method() === 'POST');
     const [contentResponse, headerResponse] = await control('路区难易度详情', () => Promise.all([
-      detailResponse('getRoadAreaContent'), detailResponse('getRoadAreaHeader'),
-      clickSectionDetail(page, guarded),
+      detailResponse('tagDetailContent'), detailResponse('tagDetailHeader'),
+      clickSectionControl(context, '路区难易度'),
     ]));
     for (const item of [contentResponse, headerResponse]) {
       let id;
@@ -368,18 +335,18 @@ export async function captureRouteDetailOnPage(context, { routeName, routeId }) 
     await closeDetailModal({ page, guarded, control }, '标签详情');
     // DMS remembers the selected tab and may request postal data on opening.
     const capacityResponseFor = endpoint => page.waitForResponse(item => {
-      if (!pathname(item.url()).endsWith('/roadAreaPortraitDetails/details/businessPropertiesProductionCapacity/' + endpoint)
+      if (!pathname(item.url()).endsWith('/roadAreaPortraitV2/roadArea/detail/' + endpoint)
         || item.request().method() !== 'POST') return false;
       try { return sameRouteId(item.request().postDataJSON()?.roadAreaId, routeId); } catch { return false; }
     }, { timeout: 30000 });
-    const capacityHeaderPending = capacityResponseFor('header');
-    const postalPending = capacityResponseFor('details/postalCodeDimension');
+    const capacityHeaderPending = capacityResponseFor('capacityDetailHeader');
+    const postalPending = capacityResponseFor('capacityByPostal');
     capacityHeaderPending.catch(() => {});
     let postalOutcome;
     postalPending.then(response => { postalOutcome = { response }; }, error => { postalOutcome = { error }; });
     const [capacityHeaderResponse] = await control('业务属性-产能详情', () => Promise.all([
       capacityHeaderPending,
-      clickSectionDetail(page, guarded, '业务属性-产能', 'capacity'),
+      clickSectionControl(context, '业务属性-产能'),
     ]));
     await confirmPortraitRoute(page, routeName, guarded, '业务属性（产能）- 详情');
     const capacityHeaderBody = await validateResponse(capacityHeaderResponse);
@@ -417,11 +384,11 @@ export async function captureRouteDetailOnPage(context, { routeName, routeId }) 
       restorationError = error;
     }
     const { listRequestCount, detailRequestCount } = counts();
-    return { routeId, listBody: body, contentBody, headerBody, capacityBody, listRequestCount, detailRequestCount, ...location,
+    return { routeId, listBody: body, contentBody: normalizeDetailContent(contentBody), headerBody: normalizeDetailHeader(headerBody), capacityBody: normalizeCapacityContent(capacityBody), listRequestCount, detailRequestCount, ...location,
       ...(restorationError ? { restorationError } : {}) };
 }
 
-export async function confirmPortraitRoute(page, routeName, guarded, title = '路区画像详情') {
+export async function confirmPortraitRoute(page, routeName, guarded, title) {
   for (let attempt = 0; attempt < 100; attempt++) {
     const found = await guarded(() => page.locator('.dbuMicroSysApp-modal, .dbuMicroSysApp-modal-content, [role="dialog"]').evaluateAll((elements, { name, title }) => {
       const candidates = elements.filter(element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden'
@@ -477,7 +444,8 @@ async function closeDetailModal({ page, guarded, control }, title) {
 
 export async function closeRouteDetailModals(context) {
   const { page, guarded, control } = context;
-  for (const title of ['业务属性（产能）- 详情', '路区画像详情']) await closeDetailModal(context, title);
+  await closeDetailModal(context, '业务属性（产能）- 详情');
+  await control('返回列表', () => goBackToList(context));
   await control('确认列表', async () => {
     for (let attempt = 0; attempt < 50; attempt++) {
       const { count } = await guarded(() => page.locator('.vxe-table--main-wrapper .vxe-table--body-wrapper')

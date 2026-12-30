@@ -1,3 +1,4 @@
+import { isListRequestPath } from './portrait-endpoints.js';
 export class StationSwitchError extends Error {
   constructor(reason = 'Station switch failed', options) { super(reason, options); this.name = 'StationSwitchError'; }
 }
@@ -8,7 +9,6 @@ export class StationMismatchError extends Error {
   constructor() { super('Station identity mismatch'); this.name = 'StationMismatchError'; }
 }
 const headerSelector = 'header .dbu-web-main-dropdown-trigger span.groupCheck';
-const listPath = '/roadAreaPortrait/home/frontPage/queryList/pagination';
 const safetyErrors = ['NeedsLoginError', 'CircuitBreakerError', 'LoadLimitError', 'InterruptedError'];
 export async function readCurrentStation({ page, guarded }, { timeout = 5000 } = {}) {
   const label = page.locator(headerSelector);
@@ -89,7 +89,7 @@ export async function switchStation(context, station) {
     // Observe both promises before clicking, including when one rejects first.
     const switched = page.waitForResponse(response => response.request().method() === 'GET'
       && /\/prod-api\/switch-org\/[^/]+$/.test(new URL(response.url()).pathname), { timeout: 30000 });
-    const listed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(listPath)
+    const listed = page.waitForResponse(response => isListRequestPath(new URL(response.url()).pathname)
       && response.request().method() === 'POST', { timeout: 30000 });
     switched.catch(() => {});
     const observedList = listed.then(response => { context.automaticListSeen = true; return { response }; }, error => ({ error }));

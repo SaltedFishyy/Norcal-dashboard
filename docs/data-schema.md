@@ -194,6 +194,7 @@ Station / Route 关联：`station` 取抓取时在 DMS 中选择的真实 Statio
 - 规格：`docs/features/route-detail.md`（Approved 2026-10-02）
 - 来源类型：Scraper / browser automation（Playwright，Product Owner 本人的 DMS 登录态），只在手动运行 `npm run dms:scrape-route-detail -- --route <route_name>`（单条）或 `npm run dms:scrape-route-details -- --station SFO01`（RD3 批量，串行）时访问 DMS；两者写入同一文件、同一结构
 - DMS 接口：`POST …/roadAreaPortraitDetails/details/getRoadAreaContent`（请求体 `{roadAreaId}`），校验用 `…/details/getRoadAreaHeader`
+- **2026-12-29 起 DMS 改用 V2 接口**（前缀 `…/roadAreaPortraitV2/roadArea/detail/`，请求体不变）：`tagDetailContent`、`tagDetailHeader`、`capacityDetailHeader`、`capacityByPostal`。`server/src/transform/detail-page.js` 转换成下表的旧字段，存储结构不变。差别：ZIP 难度来自 `postalCodeDifficultyName`；`experienced_pph` 来自 `experiencedDeliveredPph`（“熟手PPH（妥投）”，Product Owner 2026-12-29 确认）。**来源从 2026-12-29 起改变，新旧数值口径可能不同，不宜直接对比；DMS 的具体算法未核实**；`first_mile_distance` 和 `safety_level` 不再返回，存 null
 - 粒度：一行 = 某条 Route 下的一个 ZIP（最新一次成功抓取）。逻辑唯一标识 `route_id + postal_code`
 - 新鲜度：每条 Route 单独记录 `fetched_at`，与 `route-profiles.json` 中 Station 的 `fetched_at` 互相独立
 - 存储：本机 runtime 目录中的 `route-details.json`（不进 Git），不修改 `route-profiles.json`

@@ -27,18 +27,18 @@ function pageSession({ body = { data: { records, total: 3 } }, startup = [], sta
   let showPassword;
   const passwordAppeared = new Promise(resolve => { showPassword = resolve; });
   const locator = selector => ({
-    count: async () => selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : selector.includes('next-btn') ? nextButtons : 1,
+    count: async () => selector === 'form.search-form-section' ? 0 : selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : selector.includes('next-btn') ? nextButtons : 1,
     isEnabled: async () => nextEnabled,
     getAttribute: async () => null,
     fill: async value => events.push(`filter:${value}`),
     evaluateAll: async fn => {
       const oldStyle = globalThis.getComputedStyle;
       globalThis.getComputedStyle = () => ({ visibility: 'visible' });
-      try { return fn(modalVisible ? [{ getClientRects: () => [{}], textContent: '路区画像详情' }] : []); }
+      try { return fn(modalVisible ? [{ getClientRects: () => [{}], matches: selector => selector === '.route-detail-page', textContent: '路区画像详情' }] : []); }
       finally { globalThis.getComputedStyle = oldStyle; }
     },
     nth: () => locator(selector), first: () => locator(selector), filter: () => locator(selector),
-    locator, getByText: () => locator('station'), innerText: async () => '转运站点',
+    locator: value => value.startsWith('button:visible') ? { filter: () => ({ count: async () => 1, click: async () => { queries++; page.emit('request', request('roadAreaPortrait/home/frontPage/queryList/pagination')); } }) } : locator(value), getByText: () => locator('station'), innerText: async () => '转运站点',
     waitFor: () => passwordAppeared,
     click: async () => { events.push(selector); if (selector.includes('next-btn')) {
       pageNum++; for (let i = 0; i < nextRequests; i++) page.emit('request', request('roadAreaPortrait/home/frontPage/queryList/pagination'));
@@ -352,7 +352,7 @@ test('RD3 pre-write versus post-write failures stop without retry and retain cor
 for (const [name, env] of [['per-route', { MAX_ROUTE_DETAIL_REQUESTS: '1' }], ['batch', { MAX_ROUTE_DETAIL_BATCH_REQUESTS: '3' }],
   ['prod-api', { MAX_ROUTE_DETAIL_BATCH_PROD_API_REQUESTS: '2' }], ['list', { MAX_PAGE_LOADS_PER_STATION: '1' }]]) {
   test(`RD3 ${name} ceiling stops, closes and never retries`, async () => {
-    const h = batchHarness(name === 'list' ? { startup: ['roadAreaPortrait/home/frontPage/mock'] } : {});
+    const h = batchHarness(name === 'list' ? { startup: ['roadAreaPortrait/home/frontPage/queryList/pagination'] } : {});
     assert.equal(await h.run({ env: { DMS_BASE_URL: 'https://example.invalid/areaDepiction', ...env } }), 1);
     assert.match(h.runs[0].stop_reason, /LoadLimitError/); assert.ok(h.pageHarness.closes);
     assert.equal(h.pageHarness.launches, 1); assert.equal(h.pageHarness.queries, 1);
@@ -439,6 +439,7 @@ class Node {
   querySelectorAll(selector) { return this.children.flatMap(child => [...(selector === '*' || selector === `.${child.className}` ? [child] : []), ...child.querySelectorAll(selector)]); }
   getClientRects() { return this.visible ? [{}] : []; }
   contains(other) { return this === other || this.children.some(child => child.contains(other)); }
+  matches(selector) { return selector === `.${this.className}`; }
   closest(selector) { return selector === `.${this.className}` ? this : this.parent?.closest(selector); }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
@@ -448,23 +449,24 @@ function domPage({ staleFor = 0, buttons = 1, stuck = false, tableVisible = true
   initialName = new Node('路区名称：MOCK-OLD'), updatedName = '路区名称：MOCK-001' } = {}) {
   const close = () => Array.from({ length: buttons }, () => new Node('关闭', 'dbuMicroSysApp-modal-close'));
   const name = initialName;
-  const portrait = new Node('', 'dbuMicroSysApp-modal-content', [new Node('路区画像详情', 'dbuMicroSysApp-modal-title'), name, ...close()]);
-  const label = new Node('', 'dbuMicroSysApp-modal-content', [new Node('业务属性（产能）- 详情', 'dbuMicroSysApp-modal-title'), ...close(), new Node('提交反馈'), new Node('反馈记录')]);
+  const back = new Node('', 'rd-back-btn');
+  const portrait = new Node('', 'route-detail-page', [back]);
+  const label = new Node('', 'dbuMicroSysApp-modal-content', [new Node('业务属性（产能）- 详情', 'dbuMicroSysApp-modal-title'), name, ...close(), new Node('提交反馈'), new Node('反馈记录')]);
   const nodes = [portrait, label], clicks = [], waits = [], steps = [], singleCalls = [];
   const tables = Array.from({ length: 3 }, () => new Node('', 'vxe-table--body-wrapper'));
-  tables.forEach((table, index) => { table.visible = index < visibleTables; });
+  tables.forEach((table, index) => { table.visible = false; });
   let evaluations = 0, tableEvaluations = 0;
   const marked = key => nodes.flatMap(node => [node, ...node.querySelectorAll('*')]).filter(node => node.attributes[key]);
   const evaluate = (fn, elements, arg) => {
     const previousDocument = globalThis.document, previousStyle = globalThis.getComputedStyle;
-    globalThis.document = { querySelectorAll: () => [...marked('data-rd3-close'), ...marked('data-rd3-modal')] };
+    globalThis.document = { querySelectorAll: () => [...marked('data-rd3-close'), ...marked('data-rd3-modal'), ...marked('data-rd1-back')] };
     globalThis.getComputedStyle = () => ({ visibility: 'visible' });
     try { return fn(elements, arg); }
     finally { globalThis.document = previousDocument; globalThis.getComputedStyle = previousStyle; }
   };
   const page = {
     locator: selector => {
-      const matches = () => selector.includes('vxe-table--body-wrapper') ? tables
+      const matches = () => selector.includes('data-rd1-back') ? marked('data-rd1-back') : selector.includes('vxe-table--body-wrapper') ? tables
         : selector.includes('closing') ? marked('data-rd3-modal')
           : selector.includes('data-rd3-close') ? marked('data-rd3-close') : nodes;
       const single = method => {
@@ -475,6 +477,8 @@ function domPage({ staleFor = 0, buttons = 1, stuck = false, tableVisible = true
       };
       return {
       evaluateAll: async (fn, arg) => {
+        if (selector.startsWith('.route-detail-page,')) { const table = new Node('', 'vxe-table--body-wrapper'); table.visible = !portrait.visible; return evaluate(fn, [portrait, table], arg); }
+        if (selector.includes('button.rd-back-btn')) return evaluate(fn, [back], arg);
         if (selector.includes('vxe-table--body-wrapper')) {
           if (tableError) throw new Error('synthetic evaluation failure');
           const elements = tableEvaluations++ < tableStaleFor ? [] : tables;
@@ -482,12 +486,13 @@ function domPage({ staleFor = 0, buttons = 1, stuck = false, tableVisible = true
         }
         if (selector.includes('[role=')) {
           if (evaluations++ >= staleFor) name.value = updatedName;
-          return evaluate(fn, [portrait], arg);
+          return evaluate(fn, [label], arg);
         }
         return evaluate(fn, selector.includes('closing') ? marked('data-rd3-modal') : nodes, arg);
       },
       click: async () => {
         const target = single('click');
+        if (selector === '[data-rd1-back="back"]') { clicks.push('返回列表'); portrait.visible = false; back.visible = false; tables.forEach((table, index) => { table.visible = index < visibleTables; }); return; }
         assert.equal(selector, '[data-rd3-close="close"]');
         const modal = target.closest('.dbuMicroSysApp-modal-content'); clicks.push(modal.children[0].textContent);
         if (!stuck) modal.visible = false;
@@ -505,16 +510,16 @@ function domPage({ staleFor = 0, buttons = 1, stuck = false, tableVisible = true
 }
 
 test('RD3 actual name selector waits for stale route content and has a finite timeout', async () => {
-  const h = domPage({ staleFor: 3 }); await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded);
+  const h = domPage({ staleFor: 3 }); await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情');
   assert.deepEqual(h.waits, [200, 200, 200]); assert.deepEqual(h.clicks, []);
   const stale = domPage({ staleFor: Infinity });
-  await assert.rejects(confirmPortraitRoute(stale.page, 'MOCK-001', stale.guarded), SelectorError);
+  await assert.rejects(confirmPortraitRoute(stale.page, 'MOCK-001', stale.guarded, '业务属性（产能）- 详情'), SelectorError);
   assert.equal(stale.waits.length, 100);
 });
 
 test('RD3 actual name selector accepts a status tag in the same element', async () => {
   const h = domPage({ updatedName: '  路区名称：  MOCK-001部分新开  ' });
-  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded);
+  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情');
   assert.deepEqual(h.waits, []);
 });
 
@@ -522,14 +527,14 @@ test('RD3 actual name selector accepts label, name and tag in sibling spans via 
   const h = domPage({ staleFor: Infinity, initialName: new Node('', '', [
     new Node('路区名称：'), new Node('MOCK-001'), new Node('部分新开'),
   ]) });
-  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded);
+  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情');
   assert.deepEqual(h.waits, []);
 });
 
 test('RD3 actual name selector rejects longer route names and eventually times out', async () => {
   for (const suffix of ['0', 'A', 'z', '.', '_', '-']) {
     const h = domPage({ updatedName: `路区名称：MOCK-001${suffix}` });
-    await assert.rejects(confirmPortraitRoute(h.page, 'MOCK-001', h.guarded),
+    await assert.rejects(confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情'),
       error => error instanceof SelectorError && error.message.endsWith('路区名称未匹配'));
     assert.equal(h.waits.length, 100);
     assert.ok(h.waits.every(ms => ms === 200));
@@ -539,14 +544,14 @@ test('RD3 actual name selector rejects longer route names and eventually times o
 test('RD3 actual name selector waits for an old name with a status tag to update', async () => {
   const h = domPage({ staleFor: 3, initialName: new Node('路区名称：MOCK-OLD部分新开'),
     updatedName: '路区名称：MOCK-001部分新开' });
-  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded);
+  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情');
   assert.deepEqual(h.waits, [200, 200, 200]);
   assert.deepEqual(h.clicks, []);
 });
 
 test('RD3 actual close selector closes only own buttons in inner-first order, never feedback', async () => {
   const h = domPage(); await closeRouteDetailModals(h);
-  assert.deepEqual(h.clicks, ['业务属性（产能）- 详情', '路区画像详情']); assert.deepEqual(h.waits, []);
+  assert.deepEqual(h.clicks, ['业务属性（产能）- 详情', '返回列表']); assert.deepEqual(h.waits, []);
   for (const buttons of [0, 2]) {
     const bad = domPage({ buttons }); await assert.rejects(closeRouteDetailModals(bad), SelectorError); assert.deepEqual(bad.clicks, []);
   }
@@ -559,10 +564,10 @@ test('RD3 close tolerates three table matches with exactly one visible and avoid
   const h = domPage();
   await assert.rejects(h.page.locator('.vxe-table--main-wrapper .vxe-table--body-wrapper').isVisible(), /strict mode/);
   h.singleCalls.length = 0;
-  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded);
+  await confirmPortraitRoute(h.page, 'MOCK-001', h.guarded, '业务属性（产能）- 详情');
   await closeRouteDetailModals(h);
-  assert.deepEqual(h.steps, ['关闭业务属性（产能）- 详情', '关闭路区画像详情', '确认列表']);
-  assert.deepEqual(h.singleCalls, Array.from({ length: 2 }, () => ({ selector: '[data-rd3-close="close"]', method: 'click' })));
+  assert.deepEqual(h.steps, ['关闭业务属性（产能）- 详情', '返回列表', '确认列表']);
+  assert.deepEqual(h.singleCalls, [{ selector: '[data-rd3-close="close"]', method: 'click' }, { selector: '[data-rd1-back="back"]', method: 'click' }]);
   assert.deepEqual(h.waits, []);
 });
 
@@ -581,7 +586,7 @@ test('RD3 close waits finitely for no visible table and rejects multiple visible
 test('RD3 close normalizes unexpected list evaluation errors with the confirmation stage', async () => {
   const h = domPage({ tableError: true });
   await assert.rejects(closeRouteDetailModals(h), error => error instanceof SelectorError && error.message.endsWith('确认列表'));
-  assert.deepEqual(h.clicks, ['业务属性（产能）- 详情', '路区画像详情']);
+  assert.deepEqual(h.clicks, ['业务属性（产能）- 详情', '返回列表']);
   assert.deepEqual(h.waits, []);
 });
 

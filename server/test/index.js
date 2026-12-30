@@ -16,6 +16,7 @@ import './rd1.test.js';
 import './list-page.test.js';
 import './route-detail-duplicates.test.js';
 import './route-detail-batch.test.js';
+import './route-detail-inline.test.js';
 import './multi-station-batch.test.js';
 import './station-switch.test.js';
 import './language-switch.test.js';
@@ -105,3 +106,12 @@ import './format-cache.test.js';
 import './price-scale.test.js';
 import './map-mobile-coverage-width.test.js';
 import './station-overview-comparison.test.js';
+
+import './page-state.test.js';
+
+import './portrait-endpoints.test.js';
+import './probe-portrait.test.js';
+
+import './portrait-explore.test.js';
+
+import './detail-page.test.js';

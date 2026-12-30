@@ -156,7 +156,7 @@ class Tree {
 function evaluate(fn, nodes, argument, hitBlocked = false) {
   const oldDocument = globalThis.document, oldStyle = globalThis.getComputedStyle;
   globalThis.document = { querySelectorAll: () => nodes.flatMap((node) => [node, ...node.querySelectorAll('*')]).filter((node) => Object.keys(node.attributes).some(key => key.startsWith('data-rd'))),
-    elementFromPoint: () => hitBlocked ? null : nodes.flatMap(node => node.querySelectorAll('*')).find(node => node.value === '画像详情') };
+    elementFromPoint: () => hitBlocked ? null : nodes.flatMap(node => node.querySelectorAll('*')).find(node => node.getAttribute('aria-label') === '画像详情') };
   globalThis.getComputedStyle = node => ({ visibility: node.hidden ? 'hidden' : 'visible', overflowY: node.overflowY || 'visible' });
   try { return fn(nodes, argument); }
   finally {
@@ -176,16 +176,16 @@ function pageHarness({ records, english = false, login = false, password = false
   separateGroups = false, missingLabel = false, inputOnly = false, classOnly = false,
   loadingMs = 0, resetScroll = false, ineffectiveMain = false, actualScroller = false, wheelWorks = false,
   routeFilter = false, filterLabel = '路区名称', filteredRecords, duplicateRow = false, movingButton = false,
-  actionFailures = 0, requestOnError = false, modalOnError = false, observeRequest = false, lateModalMs = Infinity, lateStatus, wrongPortrait = false } = {}) {
-  const page = new EventEmitter(), clicks = [], logs = [], waits = [], stabilityWaits = [];
+  actionFailures = 0, requestOnError = false, modalOnError = false, observeRequest = false, lateModalMs = Infinity, lateStatus, wrongPortrait = false, detailBodyId, v2Bodies = false } = {}) {
+  const page = new EventEmitter(), clicks = [], sectionClicks = [], logs = [], waits = [], stabilityWaits = [];
   let buttonChecks = 0, failedClicks = 0;
   const listeners = new Set();
   const capacityListeners = new Map();
   const emitCapacity = (endpoint, id = requestId) => {
     const req = { ...detailRequest(endpoint), postDataJSON: () => ({ roadAreaId: id }) };
     if (countCapacityRequests) page.emit('request', req);
-    const reply = response(req, endpoint.endsWith('/header')
-      ? { data: { roadAreaName: wrongCapacityName ? 'OTHER' : 'MOCK-001' } } : { data: [] });
+    const reply = response(req, endpoint === 'capacityDetailHeader'
+      ? { data: { roadAreaName: wrongCapacityName ? 'OTHER' : 'MOCK-001' } } : { data: v2Bodies ? [{ receiptQty: '12.5' }] : [] });
     const waiting = capacityListeners.get(endpoint);
     if (waiting?.predicate(reply)) waiting.resolve(reply);
   };
@@ -193,7 +193,7 @@ function pageHarness({ records, english = false, login = false, password = false
   const list = { data: { records: records ?? [{ roadAreaId: 900101, roadAreaName: 'MOCK-001-extra', transitStationName: 'SFO01' }, { roadAreaId: 900101, roadAreaName: 'MOCK-001', transitStationName: 'SFO01' }] } };
   const request = (suffix, body) => ({ url: () => `https://example.invalid/prod-api/dlvs-dataApi/roadAreaPortrait/home/${suffix}`, method: () => 'POST', postDataJSON: () => body });
   const listRequest = () => request('frontPage/queryList/pagination', { transitStationCodeList: ['SFO01'], pageSize: 100 });
-  const detailRequest = (endpoint) => request(`roadAreaPortraitDetails/details/${endpoint}`, { roadAreaId: endpoint === 'getRoadAreaHeader' ? wrongHeaderId ?? wrongId ?? requestId : wrongId ?? requestId });
+  const detailRequest = (endpoint) => ({ url: () => `https://example.invalid/prod-api/dlvs-dataApi/roadAreaPortraitV2/roadArea/detail/${endpoint}`, method: () => 'POST', postDataJSON: () => ({ roadAreaId: endpoint === 'tagDetailHeader' ? wrongHeaderId ?? wrongId ?? requestId : wrongId ?? requestId }) });
   const response = (req, body) => ({ url: req.url, request: () => req, status: () => 200, json: async () => body });
   const row = new Tree('tr', '', [new Tree('td', 'MOCK-001')]); row.setAttribute('rowid', 'mock-row');
   const bodyNode = new Tree('div'); bodyNode.clientHeight = 100; bodyNode.scrollTop = 0;
@@ -211,9 +211,12 @@ function pageHarness({ records, english = false, login = false, password = false
   } });
   Object.defineProperty(scrollBar, 'scrollTop', { get: () => position, set: value => { if (actualScroller) { position = value; row.scrolled = true; } } });
   row.getBoundingClientRect = () => ({ left: 0, top: (filtered ? 10 : 320) - position, right: 100, bottom: (filtered ? 90 : 400) - position });
-  const action = new Tree('button', '画像详情'), hiddenAction = new Tree('button', '画像详情'); hiddenAction.hidden = true;
+  const action = new Tree('button'), hiddenAction = new Tree('button'), otherAction = new Tree('button');
+  action.setAttribute('aria-label', '画像详情'); hiddenAction.setAttribute('aria-label', '画像详情');
+  otherAction.setAttribute('aria-label', '路区详情'); hiddenAction.hidden = true;
   row.children.push(hiddenAction);
-  const fixedRow = new Tree('tr', '', [action, ...(ambiguousAction ? [new Tree('button', '画像详情')] : [])]);
+  const ambiguousButton = new Tree('button'); ambiguousButton.setAttribute('aria-label', '画像详情');
+  const fixedRow = new Tree('tr', '', [action, otherAction, ...(ambiguousAction ? [ambiguousButton] : [])]);
   fixedRow.setAttribute('rowid', 'mock-row');
   const fixedBody = new Tree('div', '', [fixedRow]); fixedBody.className = 'vxe-table--body-wrapper';
   const fixedWrapper = new Tree('div', '', [fixedBody]); fixedWrapper.className = 'vxe-table--fixed-right-wrapper';
@@ -229,12 +232,11 @@ function pageHarness({ records, english = false, login = false, password = false
     ...Array.from({ length: 4 }, () => new Tree('div', '', [new Tree('span', '详情 >')]))]);
   const delayedDetail = detailDelay > 0 || missingDetail;
   if (!delayedDetail) label.parentElement = section;
-  const modal = new Tree('div', '', [new Tree('h2', '路区画像详情'), new Tree('span', wrongPortrait ? '\u8def\u533a\u540d\u79f0\uff1aOTHER' : '\u8def\u533a\u540d\u79f0\uff1aMOCK-001'), delayedDetail ? modalBody : section]);
-  modal.className = 'dbuMicroSysApp-modal-content'; modal.children[0].className = 'dbuMicroSysApp-modal-title';
-  const portraitClose = new Tree('button'); portraitClose.className = 'dbuMicroSysApp-modal-close';
-  portraitClose.parentElement = modal; modal.children.push(portraitClose);
   const capacitySection = new Tree('section', '', [new Tree('span', '业务属性-产能（日均）'), ...Array.from({length: capacityLinks}, () => new Tree('span', '详情>'))]);
-  modal.children.push(capacitySection); capacitySection.parentElement = modal;
+  const rdMain = new Tree('div', '', [delayedDetail ? modalBody : section, capacitySection]); rdMain.className = 'rd-main';
+  const backButton = new Tree('button'); backButton.className = 'rd-back-btn';
+  const modal = new Tree('div', '', [backButton, rdMain]); modal.className = 'route-detail-page';
+  let detailOpen = false, headerResolve;
   const makeModal = (title, children = []) => {
     const heading = new Tree('h2', title); heading.className = 'dbuMicroSysApp-modal-title';
     const close = new Tree('button'); close.className = 'dbuMicroSysApp-modal-close';
@@ -257,20 +259,31 @@ function pageHarness({ records, english = false, login = false, password = false
   radioGroup.className = 'dbuMicroSysApp-radio-group dbuMicroSysApp-radio-group-solid dbuMicroSysApp-radio-group-default';
   const otherGroup = new Tree('div', '', separateGroups ? postalTabs : []); otherGroup.className = 'dbuMicroSysApp-radio-group';
   const capacityModal = makeModal(capacityTitle, [new Tree('span', `路区名称：${capacityName}`), radioGroup, ...(separateGroups ? [otherGroup] : [])]);
+  labelModal.visible = false; capacityModal.visible = false;
   let tabElapsed = 0, pendingSelection;
-  const outer = new Tree('div', '', [modal]);
+  const outer = new Tree('div', '', [modal]); outer.className = 'inline-detail-host';
   const filterHeading = new Tree('label', filterLabel); filterHeading.className = 'dbuMicroSysApp-form-item-label';
   const filterItem = new Tree('div', '', [filterHeading, new Tree('input')]); filterItem.className = 'dbuMicroSysApp-form-item';
   const locator = (selector, index = 0) => ({
-    count: async () => selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : selector === 'actions' ? 3
+    count: async () => selector === 'form.search-form-section' ? 0 : selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : selector === 'actions' ? 3
       : selector === '.dbuMicroSysApp-form-item' && routeFilter ? 2 : 1,
     nth: (i) => locator(selector, selector === 'portrait-action' ? index : i), first: () => locator(selector),
     filter: () => locator(selector === 'tr[rowid]' ? 'actions' : selector),
-    locator: (value) => locator(value, index), getByText: (text) => locator(text === '画像详情' ? 'portrait-action' : 'station-option', index),
+    locator: (value) => locator(value.startsWith('button:visible') ? 'query' : value, index), getByText: (text) => locator(text === '画像详情' ? 'portrait-action' : 'station-option', index),
     innerText: async () => index === 1 && routeFilter ? filterLabel : '转运站点', getAttribute: async () => 'mock-row',
     fill: async value => { filtered = Boolean(value); position = 0; row.scrolled = true; },
     isVisible: async () => selector === 'portrait-action' ? !missingAction && waits.length >= actionDelay && (index === 1 || ambiguousAction && index === 0) : true,
     evaluateAll: async (fn, arg) => {
+      const visibleDetail = detailOpen && !missingModal && modalEvaluations++ >= modalDelay;
+      if (selector.includes('.rd-main')) {
+        if (delayedDetail && !missingDetail && arg === '路区难易度' && detailEvaluations++ >= detailDelay && !difficultyRow.children.includes(link)) {
+          difficultyRow.children.push(link); link.parentElement = difficultyRow;
+        }
+        return evaluate(fn, visibleDetail ? [rdMain] : [], arg);
+      }
+      if (selector.includes('button.rd-back-btn')) return evaluate(fn, visibleDetail ? [backButton] : [], arg);
+      if (selector === '.route-detail-page, .vxe-table--main-wrapper .vxe-table--body-wrapper') return evaluate(fn, [...(visibleDetail ? [modal] : []), bodyNode], arg);
+      if (selector === '.inline-detail-host .route-detail-page, .dbuMicroSysApp-modal-content') return evaluate(fn, [...(visibleDetail ? [modal] : []), labelModal, capacityModal], arg);
       if (selector === '.dbuMicroSysApp-form-item') return evaluate(fn, routeFilter ? [filterItem] : [], arg);
       if (selector.endsWith('tr[rowid]')) {
         const value = evaluate(fn, missingRow || virtual && !scrolled ? [] : duplicateRow ? [row, row] : [row], arg);
@@ -302,8 +315,10 @@ function pageHarness({ records, english = false, login = false, password = false
       return evaluate(fn, missingModal || modalEvaluations++ < modalDelay ? [] : [outer, modal, capacityModal], arg);
     },
     click: async (options) => {
-      if (selector === '[data-rd1-target="difficulty"]') {
-        assert.equal(link.getAttribute('data-rd1-target'), 'difficulty');
+      if (selector === '[data-rd1-target="inline"]' && link.getAttribute('data-rd1-target') === 'inline') {
+        sectionClicks.push('difficulty');
+        labelModal.visible = true;
+        assert.equal(link.getAttribute('data-rd1-target'), 'inline');
         assert.ok(modalBody.querySelectorAll('*').filter((node) => node !== link).every((node) => !node.getAttribute('data-rd1-target')));
       }
       if (selector === '[data-rd3-close="close"]') {
@@ -312,41 +327,51 @@ function pageHarness({ records, english = false, login = false, password = false
         }
       }
       if (selector === 'query' && routeFilter) page.emit('request', listRequest());
-      if (selector === '[data-rd1-target="capacity"]') {
-        assert.ok(listeners.has('businessPropertiesProductionCapacity/header'));
-        assert.ok(listeners.has('businessPropertiesProductionCapacity/details/postalCodeDimension'));
-        emitCapacity('businessPropertiesProductionCapacity/header', wrongCapacityId ?? requestId);
-        if (wrongCapacityId) capacityListeners.get('businessPropertiesProductionCapacity/header').reject(new Error('synthetic header timeout'));
-        if (stalePostal) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension', 2);
-        if (autoPostal) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension');
+      if (selector === '[data-rd1-target="inline"]' && capacitySection.querySelectorAll('*').some(node => node.getAttribute('data-rd1-target') === 'inline')) {
+        sectionClicks.push('capacity');
+        capacityModal.visible = true;
+        assert.ok(listeners.has('capacityDetailHeader'));
+        assert.ok(listeners.has('capacityByPostal'));
+        emitCapacity('capacityDetailHeader', wrongCapacityId ?? requestId);
+        if (wrongCapacityId) capacityListeners.get('capacityDetailHeader').reject(new Error('synthetic header timeout'));
+        if (stalePostal) emitCapacity('capacityByPostal', 2);
+        if (autoPostal) emitCapacity('capacityByPostal');
       }
       if (selector === '[data-rd1-target="postal"]') {
-        assert.ok(listeners.has('businessPropertiesProductionCapacity/details/postalCodeDimension'));
+        assert.ok(listeners.has('capacityByPostal'));
         assert.equal(postalTabs[0].getAttribute('data-rd1-target'), 'postal');
         if (!postalStuck) { if (clickDelay) pendingSelection = { selected: true, at: tabElapsed + clickDelay }; else setTabs(true); }
-        if (!postalTimeout) emitCapacity('businessPropertiesProductionCapacity/details/postalCodeDimension', wrongPostalId ?? requestId);
-        if (wrongPostalId || postalTimeout) capacityListeners.get('businessPropertiesProductionCapacity/details/postalCodeDimension').reject(new Error('page.waitForResponse: Timeout 30000ms exceeded'));
+        if (!postalTimeout) emitCapacity('capacityByPostal', wrongPostalId ?? requestId);
+        if (wrongPostalId || postalTimeout) capacityListeners.get('capacityByPostal').reject(new Error('page.waitForResponse: Timeout 30000ms exceeded'));
       }
       if (selector === '[data-rd1-target="date"]') {
         assert.equal(dateTab.getAttribute('data-rd1-target'), 'date');
         if (!dateStuck) { if (clickDelay) pendingSelection = { selected: false, at: tabElapsed + clickDelay }; else setTabs(false); }
-        if (countCapacityRequests) page.emit('request', detailRequest('businessPropertiesProductionCapacity/details/dayDimension'));
+        if (countCapacityRequests) page.emit('request', detailRequest('capacityByDate'));
       }
       clicks.push(selector === '[data-rd1-row-action="portrait"]' ? 'portrait-action' : selector);
+      if (selector === '[data-rd1-back="back"]') detailOpen = false;
       if (selector === '[data-rd1-row-action="portrait"]') {
         assert.equal(row.scrolled, true);
         assert.equal(fixedRow.getAttribute('rowid'), row.getAttribute('rowid'));
         if (changedRowId) assert.equal(row.getAttribute('rowid'), 'new-row');
         assert.equal(action.getAttribute('data-rd1-row-action'), 'portrait');
         assert.equal(hiddenAction.getAttribute('data-rd1-row-action'), null);
+        assert.equal(otherAction.getAttribute('data-rd1-row-action'), null);
         assert.equal(options.timeout, 3000);
         if (failedClicks < actionFailures) {
           failedClicks++;
-          if (requestOnError) page.emit('request', detailRequest('getRoadAreaContent'));
+          if (modalOnError) {
+            detailOpen = true;
+            headerResolve?.(response({ ...detailRequest('header'), postDataJSON: () => ({ roadAreaId: requestId }) }, { data: { roadAreaId: requestId, roadAreaName: wrongPortrait ? 'OTHER' : 'MOCK-001' } }));
+          }
+          if (requestOnError) page.emit('request', detailRequest('tagDetailContent'));
           throw Object.assign(new Error('locator.click: Timeout 3000ms exceeded\nCall log: element is not stable https://example.invalid/private'), { name: 'TimeoutError' });
         }
-        if (actionError) { if (requestOnError) page.emit('request', detailRequest('getRoadAreaContent')); throw actionError; }
-        for (let i = 0; i < detailRequests; i++) page.emit('request', detailRequest('getRoadAreaContent'));
+        if (actionError) { if (requestOnError) page.emit('request', detailRequest('tagDetailContent')); throw actionError; }
+        detailOpen = true;
+        headerResolve?.(response({ ...detailRequest('header'), postDataJSON: () => ({ roadAreaId: requestId }) }, { data: { roadAreaId: detailBodyId ?? wrongId ?? requestId, roadAreaName: wrongPortrait ? 'OTHER' : 'MOCK-001' } }));
+        for (let i = 0; i < detailRequests; i++) page.emit('request', detailRequest('tagDetailContent'));
         if (status) page.emit('response', { url: () => 'https://example.invalid/prod-api/mock', status: () => status });
       }
     },
@@ -358,10 +383,14 @@ function pageHarness({ records, english = false, login = false, password = false
     // Keep stability/observation waits separate from the existing render-phase clock.
     if (milliseconds === 150) {
       stabilityWaits.push({ milliseconds, clicks: [...clicks] });
-      if (observeRequest && failedClicks) page.emit('request', detailRequest('getRoadAreaContent'));
+      if (observeRequest && failedClicks) page.emit('request', detailRequest('tagDetailContent'));
       return;
     }
     waits.push({ milliseconds, clicks: [...clicks] }); tabElapsed += milliseconds;
+    if (failedClicks && tabElapsed >= lateModalMs && !detailOpen) {
+      detailOpen = true;
+      headerResolve?.(response({ ...detailRequest('header'), postDataJSON: () => ({ roadAreaId: requestId }) }, { data: { roadAreaId: requestId, roadAreaName: wrongPortrait ? 'OTHER' : 'MOCK-001' } }));
+    }
     if (failedClicks && lateStatus) page.emit('response', { url: () => 'https://example.invalid/prod-api/mock', status: () => lateStatus });
     if (pendingSelection && tabElapsed >= pendingSelection.at) { setTabs(pendingSelection.selected); pendingSelection = undefined; }
   };
@@ -377,16 +406,20 @@ function pageHarness({ records, english = false, login = false, password = false
   };
   page.url = () => `https://example.invalid/${login ? 'login' : 'areaDepiction'}`;
   page.waitForResponse = async (predicate, options) => {
+    const detailHeader = response({ ...detailRequest('header'), postDataJSON: () => ({ roadAreaId: requestId }) }, { data: { roadAreaId: detailBodyId ?? wrongId ?? requestId, roadAreaName: wrongPortrait ? 'OTHER' : 'MOCK-001' } });
+    if (predicate(detailHeader)) return new Promise(resolve => { headerResolve = resolve; });
+    const matchingHeader = response({ ...detailRequest('header'), postDataJSON: () => ({ roadAreaId: 900101 }) }, { data: {} });
+    if (predicate(matchingHeader)) throw new Error('synthetic header timeout');
     const header = structuredClone(headerBody); if (wrongHeader) header.data.roadAreaName = 'OTHER-MOCK';
     const capacityReply = (endpoint, id, body) => response({ ...detailRequest(endpoint), postDataJSON: () => ({ roadAreaId: id ?? 900101 }) }, body);
     const filteredList = filteredRecords ?? [{ roadAreaId: 900101, roadAreaName: 'MOCK-001', transitStationName: 'SFO01' }];
-    const replies = [response(listRequest(), filtered ? { data: { records: filteredList, total: filteredList.length } } : list), response(detailRequest('getRoadAreaContent'), contentBody), response(detailRequest('getRoadAreaHeader'), header),
-      capacityReply('businessPropertiesProductionCapacity/header', wrongCapacityId, {data: {roadAreaName: wrongCapacityName ? 'OTHER' : 'MOCK-001'}}),
-      capacityReply('businessPropertiesProductionCapacity/details/postalCodeDimension', wrongPostalId, {data: []})];
+    const replies = [response(listRequest(), filtered ? { data: { records: filteredList, total: filteredList.length } } : list), response(detailRequest('tagDetailContent'), v2Bodies ? { data: [{ postalCodeDifficultyName: '\u0042\u7ea7 \u4e2d', postalCodeDifficultyCode: 2, experiencedDeliveredPph: 12 }] } : contentBody), response(detailRequest('tagDetailHeader'), header),
+      capacityReply('capacityDetailHeader', wrongCapacityId, {data: {roadAreaName: wrongCapacityName ? 'OTHER' : 'MOCK-001'}}),
+      capacityReply('capacityByPostal', wrongPostalId, {data: []})];
     for (const reply of replies) {
       assert.equal(predicate({ ...reply, request: () => ({ ...reply.request(), method: () => 'GET' }) }), false);
-      const endpoint = new URL(reply.url()).pathname.split('/roadAreaPortraitDetails/details/')[1];
-      if (endpoint?.startsWith('businessPropertiesProductionCapacity/')) {
+      const endpoint = new URL(reply.url()).pathname.split('/roadAreaPortraitV2/roadArea/detail/')[1];
+      if (endpoint?.startsWith('capacity')) {
         const current = { ...reply, request: () => ({ ...reply.request(), postDataJSON: () => ({ roadAreaId: 900101 }) }) };
         if (!predicate(current)) continue;
         assert.equal(predicate({ ...current, request: () => ({ ...current.request(), postDataJSON: () => ({ roadAreaId: 2 }) }) }), false);
@@ -403,7 +436,7 @@ function pageHarness({ records, english = false, login = false, password = false
   };
   const browserType = { launch: async () => ({ newContext: async () => ({ newPage: async () => page }), close: async () => { closes++; } }) };
   const options = { browserType, statePath: '/synthetic/not-read', baseUrl: 'https://example.invalid/areaDepiction', station: 'SFO01', log: (line) => logs.push(line) };
-  return { clicks, logs, waits, stabilityWaits, page, get closes() { return closes; },
+  return { clicks, sectionClicks, logs, waits, stabilityWaits, page, get closes() { return closes; },
     run: (overrides = {}) => captureRouteDetail({ ...options, routeName: 'MOCK-001', ...overrides }),
     runPortrait: () => captureRoutePortrait(options) };
 }
@@ -448,7 +481,7 @@ test('RD3-16 late modal continues without another click and retains location met
 
 test('RD3-16 late modal still requires the matching route name', async () => {
   const h = pageHarness({ actionFailures: 1, modalOnError: true, wrongPortrait: true });
-  await assert.rejects(h.run(), error => error instanceof SelectorError && /\u8def\u533a\u540d\u79f0\u672a\u5339\u914d/.test(error.message));
+  await assert.rejects(h.run(), CaptureError);
   assert.equal(h.clicks.filter(click => click === 'portrait-action').length, 1);
 });
 
@@ -713,7 +746,8 @@ test('route request IDs accept only numbers or safe decimal integer strings', ()
 test('route detail accepts string request IDs through capacity and postal capture', async () => {
   const h = pageHarness({ requestId: '900101' });
   assert.deepEqual((await h.run()).capacityBody, { data: [] });
-  for (const selector of ['[data-rd1-target="difficulty"]', '[data-rd1-target="capacity"]', '[data-rd1-target="postal"]']) {
+  assert.equal(h.clicks.filter(click => click === '[data-rd1-target="inline"]').length, 2);
+  for (const selector of ['[data-rd1-target="postal"]']) {
     assert.ok(h.clicks.includes(selector));
   }
   await assert.rejects(pageHarness({ requestId: '900102' }).run(), CaptureError);
@@ -722,13 +756,13 @@ test('route detail accepts string request IDs through capacity and postal captur
 test('RD4 capacity controls, title, route name and both request IDs fail closed', async () => {
   const good = pageHarness(); const result = await good.run();
   assert.deepEqual(result.capacityBody, { data: [] });
-  assert.ok(good.clicks.indexOf('[data-rd3-close="close"]') < good.clicks.indexOf('[data-rd1-target="capacity"]'));
+  assert.ok(good.clicks.indexOf('[data-rd3-close="close"]') < good.clicks.lastIndexOf('[data-rd1-target="inline"]'));
   for (const options of [{ capacityLinks: 0 }, { capacityLinks: 2 }, { postalLinks: 0 }, { postalLinks: 2 },
     { capacityTitle: 'OTHER' }, { capacityName: 'MOCK-0010' }, { wrongCapacityId: 2 }, { wrongPostalId: 2 }, { wrongCapacityName: true }]) {
     const h = pageHarness(options);
     await assert.rejects(h.run(), error => ['SelectorError', 'CaptureError'].includes(error.name), JSON.stringify(options));
     assert.ok(h.closes);
-    assert.ok(h.clicks.filter(click => click === '[data-rd1-target="capacity"]').length <= 1);
+    assert.ok(h.sectionClicks.filter(section => section === 'capacity').length <= 1);
     assert.ok(h.clicks.filter(click => click === '[data-rd1-target="postal"]').length <= 1);
     let writes = 0;
     assert.equal(await runRouteDetailScrape({ args: ['--route', 'MOCK-001'],
@@ -793,7 +827,7 @@ test('RD1 shared portrait session preserves T3 counting, 401 behavior and listen
   const portrait = pageHarness({ navigationPaths, navigationStatus: 401 });
   const result = await portrait.runPortrait();
   assert.deepEqual(Object.keys(result), ['body', 'requestCount', 'listRequestCount']);
-  assert.equal(result.requestCount, 4); assert.equal(result.listRequestCount, 3);
+  assert.equal(result.requestCount, 4); assert.equal(result.listRequestCount, 1);
   assert.ok(portrait.closes);
   assert.equal(portrait.page.listenerCount('request'), 0);
   assert.equal(portrait.page.listenerCount('response'), 0);
@@ -836,7 +870,7 @@ test('RD1 difficulty label waits for its own link while four sibling detail link
     assert.equal(wait.milliseconds, 200);
     assert.deepEqual(wait.clicks, harness.clicks.slice(0, 8));
   }
-  assert.equal(harness.clicks.filter((click) => click === '[data-rd1-target="difficulty"]').length, 1);
+  assert.equal(harness.clicks.filter((click) => click === '[data-rd1-target="inline"]').length, 2);
 });
 
 test('RD1 difficulty ambiguity preserves its reason and missing link times out without clicks', async () => {
@@ -844,7 +878,7 @@ test('RD1 difficulty ambiguity preserves its reason and missing link times out w
   await assert.rejects(ambiguous.run(), { name: 'SelectorError', message: '页面控件不可用：路区难易度详情不唯一' });
   assert.equal(ambiguous.waits.length, 0);
   const missing = pageHarness({ missingDetail: true });
-  await assert.rejects(missing.run(), { name: 'SelectorError', message: '页面控件不可用：路区画像详情未加载' });
+  await assert.rejects(missing.run(), { name: 'SelectorError', message: '页面控件不可用：路区难易度详情未加载' });
   assert.equal(missing.waits.length, 100);
   assert.equal(missing.waits.reduce((sum, wait) => sum + wait.milliseconds, 0), 20000);
   for (const harness of [ambiguous, missing]) {
@@ -865,7 +899,7 @@ test('RD1 page selects exact route, visible fixed-column action and innermost di
     const harness = pageHarness({ virtual, modalDelay: 2 }); const result = await harness.run();
     assert.equal(result.routeId, 900101); assert.equal(result.contentBody, contentBody);
     assert.equal(result.listRequestCount, 1); assert.equal(result.detailRequestCount, 2);
-    assert.deepEqual(harness.clicks, ['展开', '.dbuMicroSysApp-select-selector', 'station-option', 'Escape', '.vxe-pager--sizes', '.vxe-select-option:visible', 'query', 'portrait-action', '[data-rd1-target="difficulty"]', '[data-rd3-close="close"]', '[data-rd1-target="capacity"]', '[data-rd1-target="postal"]', '[data-rd1-target="date"]']);
+    assert.deepEqual(harness.clicks, ['展开', '.dbuMicroSysApp-select-selector', 'station-option', 'Escape', '.vxe-pager--sizes', '.vxe-select-option:visible', 'query', 'portrait-action', '[data-rd1-target="inline"]', '[data-rd3-close="close"]', '[data-rd1-target="inline"]', '[data-rd1-target="postal"]', '[data-rd1-target="date"]']);
     assert.ok(harness.closes); assert.doesNotMatch(harness.logs.join(''), /example.invalid|mock-row/);
   }
 });
@@ -885,7 +919,7 @@ for (const [label, options, type] of [
   const harness = pageHarness(options);
   await assert.rejects(harness.run(), type); assert.ok(harness.closes);
   if (options.login || options.password) assert.deepEqual(harness.clicks, []);
-  if (type === LoadLimitError || type === CircuitBreakerError) assert.ok(!harness.clicks.includes('[data-rd1-target="difficulty"]'));
+  if (type === LoadLimitError || type === CircuitBreakerError) assert.ok(!harness.clicks.includes('[data-rd1-target="inline"]'));
 });
 
 test('RD1 capture stops even while navigation is pending and accepts exact request ceilings', async () => {
@@ -905,7 +939,7 @@ test('RD1 CLI validates route, station and ceilings before session access', asyn
     assert.equal(await runRouteDetailScrape({ args, env: cliEnv, errorLog: () => {}, sessionExists: async () => { touched = true; }, capture: async () => { touched = true; } }), 1);
     assert.equal(touched, false);
   }
-  assert.equal(parseMaxRouteDetailRequests(''), 30); assert.equal(parseMaxRouteDetailRequests('8'), 8);
+  assert.equal(parseMaxRouteDetailRequests(''), 40); assert.equal(parseMaxRouteDetailRequests('8'), 8);
   for (const value of ['0', '-1', '1.5', 'bad', 'Infinity']) assert.throws(() => parseMaxRouteDetailRequests(value));
 });
 
@@ -926,7 +960,7 @@ test('RD1 CLI saves detail and reports one summary using default SFO01', async (
   const code = await runRouteDetailScrape({ args: ['--route', 'MOCK-001', '--headless'], env: { ...cliEnv, RUNTIME_DATA_DIR: runtimeDir }, log: (line) => logs.push(line), errorLog: assert.fail,
     sessionExists: async () => {}, capture: async (options) => {
       assert.equal(options.station, 'SFO01'); assert.equal(options.routeName, 'MOCK-001'); assert.equal(options.headless, true);
-      assert.equal(options.maxDetailRequests, 30);
+      assert.equal(options.maxDetailRequests, 40);
       return { ...input(), routeId: 900101, listRequestCount: 2, detailRequestCount: 11 };
     } });
   assert.equal(code, 0); assert.deepEqual(await fs.readdir(runtimeDir), ['route-details.json']);
@@ -1253,4 +1287,22 @@ test('route detail CLI language error gives only sanitized Chinese guidance', as
     failure: async value => failures.push(value) }), 1);
   assert.match(logs.join(''), /程序自动切换中文失败。请在公用电脑打开 DMS，把右上角语言手动切换为中文/);
   assert.doesNotMatch(logs.join(''), /private browser error/);
+});
+
+
+test('BR detail header body must identify the requested route before opening sections', async () => {
+  for (const options of [{ detailBodyId: 42 }, { wrongPortrait: true }]) {
+    const h = pageHarness(options);
+    await assert.rejects(h.run(), CaptureError);
+    assert.deepEqual(h.sectionClicks, []);
+    assert.ok(!h.clicks.includes('\u8def\u533a\u8be6\u60c5'));
+  }
+});
+
+test('BR V2 capture returns normalized ZIP difficulty and receipt quantity', async () => {
+  const h = pageHarness({ v2Bodies: true });
+  const result = await h.run();
+  assert.equal(result.contentBody.data[0].postalCodeDifficulty, 'B\u7ea7 \u4e2d');
+  assert.equal(result.capacityBody.data[0].receiptQty, 12.5);
+  assert.ok(!h.clicks.includes('\u8def\u533a\u8be6\u60c5'));
 });

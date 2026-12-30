@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { buildProgressValue, newStationRecord, guardRouteNameQuery, markStationStopped, buildRunRecord } from '../bin/dms-scrape-stations.js';
@@ -30,7 +30,7 @@ test('CH-T3 new station record has the original fields and independent nested ob
     skipped_cached_count: 0, failed_count: 0, zero_routes: false, request_count: 0, list_request_count: 0,
     detail_request_count: 0, station_request_cap: 123, start_time: at, end_time: null, duration_ms: 0,
     locate_method: { L1: 0, L2: 0, L3: 0, L5: 0 }, integrity: { passed: false, checks: {}, warnings: [] },
-    boundary_coverage: { with_polygon: 0, no_zcta: 0, not_checked: 0 }, stop_reason: null, missing_routes: [] });
+    boundary_coverage: { with_polygon: 0, no_zcta: 0, not_checked: 0 }, stop_reason: null, missing_routes: [], detail_skipped_routes: [] });
   const first = stationRecord(), second = stationRecord();
   first.missing_routes.push(1); first.locate_method.L1++;
   assert.deepEqual(second.missing_routes, []); assert.equal(second.locate_method.L1, 0);
@@ -108,6 +108,13 @@ test('CH-T3 full mock batch matches pre-refactor writes, progress, logs and even
   const normalize = value => JSON.parse(JSON.stringify(value, (key, item) =>
     key === 'runtimeDir' ? '<runtime-dir>' : key === 'run_id' && item ? '<run-id>' : item));
   const expected = JSON.parse(await readFile(new URL('./stations-batch-before.json', import.meta.url), 'utf8'));
+  for (const write of expected.writes) {
+    if (write.record?.batch_request_cap !== undefined) write.record.batch_request_cap = 310;
+    if (write.record?.station_request_cap !== undefined) {
+      write.record.station_request_cap = 155;
+      write.record.detail_skipped_routes = [];
+    }
+  }
   const h = batchFixture(), progress = [], writes = [];
   const code = await h.run({ args: ['--stations', 'SFO01,MFR01', '--progress-file', 'fixture-progress.json'],
     now: () => new Date(at), progressWriter: async (file, value) => progress.push(JSON.parse(value)),

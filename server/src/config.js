@@ -34,7 +34,7 @@ export function parseMaxListRequests(value) {
 }
 
 export function parseMaxRouteDetailRequests(value) {
-  const count = value?.trim() ? Number(value) : 30;
+  const count = value?.trim() ? Number(value) : 40;
   if (!Number.isSafeInteger(count) || count < 1) throw new Error('MAX_ROUTE_DETAIL_REQUESTS 必须是正整数。');
   return count;
 }
@@ -80,20 +80,28 @@ export function parseStationBatchArgs(args) {
   return options;
 }
 export function parseStationBatchConfig(env) {
+  const capture = env.DMS_CAPTURE_ROUTE_DETAILS ?? '';
+  if (!['', '0', '1'].includes(capture)) throw new Error('DMS_CAPTURE_ROUTE_DETAILS must be 0 or 1.');
   return {
+    captureDetails: capture === '1',
     routeDelay: batchInteger(env.ROUTE_DETAIL_BATCH_DELAY_MS, 2000, 2000, 'ROUTE_DETAIL_BATCH_DELAY_MS'),
     stationDelay: batchInteger(env.STATION_BATCH_DELAY_MS, 15000, 10000, 'STATION_BATCH_DELAY_MS'),
-    stationBase: batchInteger(env.STATION_REQUEST_BASE, 80, 1, 'STATION_REQUEST_BASE'),
-    perRoute: batchInteger(env.STATION_REQUEST_PER_ROUTE, 22, 1, 'STATION_REQUEST_PER_ROUTE'),
+    stationBase: batchInteger(env.STATION_REQUEST_BASE, 120, 1, 'STATION_REQUEST_BASE'),
+    perRoute: batchInteger(env.STATION_REQUEST_PER_ROUTE, 35, 1, 'STATION_REQUEST_PER_ROUTE'),
     batchMax: batchInteger(env.MAX_MULTI_STATION_BATCH_REQUESTS, 12000, 1, 'MAX_MULTI_STATION_BATCH_REQUESTS'),
     maxDetailRequests: parseMaxRouteDetailRequests(env.MAX_ROUTE_DETAIL_REQUESTS),
     maxListRequests: parseMaxListRequests(env.MAX_PAGE_LOADS_PER_STATION),
   };
 }
-export function stationRequestCap(total, { stationBase, perRoute }) {
-  const cap = stationBase + perRoute * total + (Math.max(1, Math.ceil(total / 100)) - 1) * 5;
+export function stationRequestCap(total, { stationBase, perRoute }, captureDetails = true) {
+  const cap = stationBase + perRoute * (captureDetails ? total : 0) + (Math.max(1, Math.ceil(total / 100)) - 1) * 5;
   if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(cap)) throw new Error('Invalid station cap');
   return cap;
+}
+
+export function stationListAllowance(total) {
+  if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(total + 2)) throw new Error('Invalid list allowance');
+  return total + 2;
 }
 
 export function resolveStatePath({ env, platform, homedir, repoRoot }) {

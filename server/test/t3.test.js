@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { transformRoutePortrait, SchemaError } from '../src/transform/route-profile.js';
+import { difficultyFromCode } from '../src/transform/difficulty.js';
 import { saveStationSnapshot, writeLastFailure, StoreError } from '../src/store/route-profiles-file.js';
 import { captureRoutePortrait, DmsLanguageError, NeedsLoginError, LoadLimitError, CircuitBreakerError, SelectorError, CaptureError } from '../src/dms/route-profile-page.js';
 import { resolveRuntimeDir, checkRuntimeDir, parseMaxListRequests } from '../src/config.js';
@@ -16,6 +17,26 @@ import { checkDmsLanguage } from '../src/dms/portrait-page.js';
 const fixture = JSON.parse(await fs.readFile(new URL('./fixtures/route-portrait-pagination.json', import.meta.url), 'utf8'));
 const options = { station: 'SFO01', fetchedAt: '2026-09-30T12:00:00Z' };
 const transform = (body = structuredClone(fixture)) => transformRoutePortrait(body, options);
+
+test('difficulty codes validate and map all levels', () => {
+  const names = ['D级 极易', 'C级 易', 'B级 中', 'A级 难', 'S级 极难'];
+  for (let i = 0; i < names.length; i++) for (const value of [i, String(i)]) {
+    assert.deepEqual(difficultyFromCode(value), { name: names[i], code: String(i) });
+    const body = structuredClone(fixture); body.data.records[0].roadAreaDifficulty = i;
+    body.data.records[0].roadAreaDifficultyManual = (i + 1) % 5;
+    delete body.data.records[0].roadAreaDifficultyCode; delete body.data.records[0].roadAreaDifficultyManualName;
+    const original = structuredClone(body), row = transform(body).stationSnapshot.rows[0];
+    assert.deepEqual(body, original);
+    assert.equal(row.route_difficulty, names[i]); assert.equal(row.route_difficulty_code, String(i));
+    assert.equal(row.route_difficulty_manual, names[(i + 1) % 5]); assert.equal(row.route_difficulty_manual_code, String((i + 1) % 5));
+    assert.deepEqual(row.parse_errors, []); assert.equal(row.raw.roadAreaDifficulty, i);
+  }
+  for (const value of [null, undefined]) assert.deepEqual(difficultyFromCode(value), { name: null, code: null });
+  for (const value of [5, -1, 1.5, true, '05', ' 1']) assert.throws(() => difficultyFromCode(value), SchemaError);
+  for (const value of [5, -1, 1.5]) for (const field of ['roadAreaDifficulty', 'roadAreaDifficultyManual']) {
+    const body = structuredClone(fixture); body.data.records[0][field] = value; assert.throws(() => transform(body), SchemaError);
+  }
+});
 
 test('T3 fixture maps all fields, types, raw values and separate manual difficulty without mutation', () => {
   const input = structuredClone(fixture);
@@ -142,9 +163,9 @@ function pageHarness({ login = false, password = false, requests = 1, status, tr
     if (status) page.emit('response',{url:()=>'https://example.invalid/prod-api/test',status:()=>status});
   };
   const locator = (selector) => ({
-    count:async()=>selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : 1,
+    count:async()=>selector === 'form.search-form-section' ? 0 : selector === 'header .dbu-web-main-dropdown-trigger:visible' ? 0 : selector === 'input[type=password]' ? Number(password) : 1,
     nth:()=>locator('item'),first:()=>locator(selector), filter:()=>locator(selector),getByText:()=>locator('station-option'),
-    locator:(value)=>locator(value),innerText:async()=>'转运站点',
+    locator:(value)=> value.startsWith('button:visible') ? { count: async () => 1, filter: () => ({ count: async () => 1, click: async () => { events.push('查询'); if(triggerAt==='query')trigger(); } }) } : locator(value),innerText:async()=>'转运站点',
     click:async()=>{ events.push(selector); if(failSelector && selector==='station-option') throw new Error('private selector error'); },
   });
   page.locator=locator; page.getByText=()=>locator('展开'); page.getByRole=(_, {name})=>({count:async()=>Number(english ? name.test("Search") : name.test("查询")),click:async()=>{events.push('查询'); if(triggerAt==='query')trigger();}});

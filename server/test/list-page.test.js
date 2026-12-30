@@ -33,3 +33,8 @@ test('route portrait transform accepts normalized pagination', async () => {
   const result = transformRoutePortrait(normalizeListPage(body), { station: 'SFO01', fetchedAt: '2026-09-30T12:00:00Z' });
   assert.equal(result.stationSnapshot.rows.length, 3);
 });
+
+test('V2 list normalizes rows without overwriting records', () => {
+  assert.deepEqual(normalizeListPage({ data: { list: [1] } }).data, { records: [1] });
+  assert.deepEqual(normalizeListPage({ data: { records: [2], list: [1] } }).data, { records: [2] });
+});

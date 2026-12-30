@@ -1,11 +1,13 @@
+import { isListRequestPath, isDetailRequestPath } from './portrait-endpoints.js';
+import { createPageEvents, readPageState } from './page-state.js';
 import { normalizeListPage } from '../transform/list-page.js';
 import { ensureChineseDms, DmsLanguageError } from './language-switch.js';
 export { checkDmsLanguage, DmsLanguageError, dmsLanguageNotice } from './language-switch.js';
 
 export async function hasVisiblePortraitModal({ page, guarded }) {
-  return await guarded(() => page.locator('.dbuMicroSysApp-modal, .dbuMicroSysApp-modal-content, [role="dialog"]')
+  return await guarded(() => page.locator('.inline-detail-host .route-detail-page, .dbuMicroSysApp-modal-content')
     .evaluateAll(elements => elements.some(element => element.getClientRects().length > 0
-      && getComputedStyle(element).visibility !== 'hidden' && /路区画像详情|标签详情/.test(element.textContent))));
+      && getComputedStyle(element).visibility !== 'hidden' && (element.matches('.route-detail-page') || /标签详情|业务属性（产能）- 详情/.test(element.textContent)))));
 }
 
 export class NeedsLoginError extends Error { constructor() { super('请重新运行 dms:login'); this.name = 'NeedsLoginError'; } }
@@ -15,14 +17,14 @@ export class CircuitBreakerError extends Error { constructor() { super('接口�
 export class CaptureError extends Error { constructor() { super('页面捕获失败'); this.name = 'CaptureError'; } }
 export class InterruptedError extends Error { constructor() { super('SIGINT'); this.name = 'InterruptedError'; } }
 
-const listPath = '/dlvs-dataApi/roadAreaPortrait/home/frontPage/queryList/pagination';
 const pathname = (url) => new URL(url).pathname;
 
 export async function withPortraitPage({ browserType, statePath, baseUrl, station, pageSize = 100,
   maxListRequests = 3, headless = false, log = () => {},
-  listRequestPath = '/roadAreaPortrait/', needsLoginOn401 = false, maxDetailRequests, validate = () => {},
+  listRequestPath = isListRequestPath, needsLoginOn401 = false, maxDetailRequests, validate = () => {},
   maxBatchDetailRequests, maxProdApiRequests, signal, onCounts = () => {}, batch = false,
-  onPageFailure, pageFailureTimeout = 5000, globalStationMode = false }, capture) {
+  onPageFailure, onEarlyFailure, pageFailureTimeout = 5000, globalStationMode = false, strictStationFilter = true }, capture) {
+  const pageDiagnostics = batch ? { events: createPageEvents(), afterOpen: null } : null;
   let browser, page, failure, requestCount = 0, listRequestCount = 0, detailRequestCount = 0;
   let prodApiRequestCount = 0, routeDetailRequestCount = 0, maxRouteDetailRequestCount = 0;
   let loginChecksActive = false, listLoaded = false;
@@ -65,12 +67,12 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
       if (stationBudget && (prodApiRequestCount - stationBudget.prodStart > stationBudget.cap
         || prodApiRequestCount > batchBudget)) stop(new LoadLimitError());
     }
-    if (route.includes(listRequestPath)) {
+    if ((typeof listRequestPath === 'function' ? listRequestPath(route) : route.includes(listRequestPath))) {
       listRequestCount++;
       log(batch ? `阶段：列表请求；计数：${listRequestCount}` : `阶段：request；pathname：${route}；计数：${listRequestCount}`);
       if (stationBudget ? listRequestCount - stationBudget.listStart > stationBudget.listCap : listRequestCount > maxListRequests + languageListAllowance) stop(new LoadLimitError());
     }
-    if (maxDetailRequests !== undefined && route.includes('/roadAreaPortraitDetails/')) {
+    if (maxDetailRequests !== undefined && isDetailRequestPath(route)) {
       detailRequestCount++;
       routeDetailRequestCount++;
       maxRouteDetailRequestCount = Math.max(maxRouteDetailRequestCount, routeDetailRequestCount);
@@ -104,7 +106,7 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
     page = await guarded(() => context.newPage());
     page.on('request', onRequest);
     page.on('response', onResponse);
-    if (batch) page.on('framenavigated', onNavigation);
+    if (batch) { page.on('framenavigated', onNavigation); pageDiagnostics.events.attach(page); }
     log('阶段：open');
     await guarded(() => page.goto(baseUrl, { waitUntil: 'networkidle' }));
     loginChecksActive = true;
@@ -127,7 +129,8 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
           || await guarded(() => page.locator('input[type=password]').count()) > 0) throw new NeedsLoginError();
       },
     });
-    const queryStation = async () => {
+    if (batch) pageDiagnostics.afterOpen = await readPageState(page);
+    const queryStation = async (currentStation = station) => {
     if (globalStationMode) {
       await control('展开', async () => {
         const expand = page.getByText('展开', { exact: true });
@@ -154,18 +157,36 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
       await guarded(() => page.locator('.vxe-pager--sizes').click());
       await guarded(() => page.locator('.vxe-select-option:visible').filter({ hasText: new RegExp(`^${pageSize}条/页$`) }).click());
     });
+    const queryButton = async () => {
+      const form = page.locator('form.search-form-section');
+      const buttons = (await guarded(() => form.count()) ? form : page.locator('body')).locator('button:visible:not(.global-filter-bar button)').filter({ hasText: /^\s*\u67e5\s*\u8be2\s*$/ });
+      if (await guarded(() => buttons.count()) !== 1) throw new SelectorError('查询按钮不唯一或缺失');
+      return buttons;
+    };
+    const button = await queryButton();
     const [response] = await control('查询', () => Promise.all([
       page.waitForResponse((response) => {
-        if (!pathname(response.url()).endsWith(listPath) || response.request().method() !== 'POST') return false;
+        if (!isListRequestPath(pathname(response.url())) || response.request().method() !== 'POST') return false;
         try {
           const body = response.request().postDataJSON();
-          return (globalStationMode ? !Object.hasOwn(body || {}, 'transitStationCodeList') && body?.pageNum === 1 : Array.isArray(body?.transitStationCodeList)) && body.pageSize === pageSize;
+          return (globalStationMode ? body?.pageNum === 1 : Array.isArray(body?.transitStationCodeList)) && body.pageSize === pageSize;
         } catch { return false; }
       }),
-      page.getByRole('button', { name: /查\s*询/ }).click(),
+      button.click(),
     ]));
+    const checkFilter = (query, result, allowEmptyId = false) => {
+      const filter = query?.transitStationCodeList;
+      const rows = result?.data?.records;
+      let kind = filter == null ? 'absent' : Array.isArray(filter) && !filter.length ? 'empty'
+        : Array.isArray(filter) && filter.every(value => value === currentStation) ? 'station_code'
+        : Array.isArray(filter) && filter.length === 1 && Array.isArray(rows) && rows.length > 0
+          && rows.every(row => row.transitStationName === currentStation && row.stationId != null && String(row.stationId) === String(filter[0])) ? 'station_id' : 'other';
+      if (globalStationMode && kind === 'other' && !allowEmptyId && strictStationFilter) throw new SelectorError('列表筛选不是当前站点');
+      return { kind, value: Array.isArray(filter) && filter.length === 1 ? filter[0] : undefined };
+    };
     if (globalStationMode && response.status() !== 200) throw new CaptureError();
     const body = normalizeListPage(await guarded(() => response.json()));
+    const stationFilter = checkFilter(response.request().postDataJSON(), body);
     if (failure) throw failure;
     listLoaded = true;
     let nextPage;
@@ -190,14 +211,15 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
         }
         if (available.length !== 1) throw new SelectorError('下一页按钮不唯一或缺失');
         const [reply] = await guarded(() => Promise.all([
-          page.waitForResponse(item => pathname(item.url()).endsWith(listPath) && item.request().method() === 'POST'),
+          page.waitForResponse(item => isListRequestPath(pathname(item.url())) && item.request().method() === 'POST'),
           available[0].click(),
         ]));
         const query = reply.request().postDataJSON();
-        if (globalStationMode && (reply.status() !== 200 || Object.hasOwn(query || {}, 'transitStationCodeList'))) throw new CaptureError();
+        if (globalStationMode && (reply.status() !== 200)) throw new CaptureError();
         if (JSON.stringify(query?.transitStationCodeList) !== JSON.stringify(initialFilter)
           || query.pageSize !== pageSize || query.pageNum !== previous + 1) throw new CaptureError();
         const nextBody = normalizeListPage(await guarded(() => reply.json()));
+        checkFilter(query, nextBody);
         if (nextBody?.data?.current !== previous + 1 || nextBody.data.size !== pageSize) throw new CaptureError();
         return nextBody;
       });
@@ -211,18 +233,20 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
         return value;
       };
       await guarded(() => input.fill(name, { timeout: remaining() }));
+      const button = await queryButton();
       const [reply] = await guarded(() => Promise.all([
-        page.waitForResponse(item => pathname(item.url()).endsWith(listPath) && item.request().method() === 'POST', { timeout: remaining() }),
-        page.getByRole('button', { name: /查\s*询/ }).click({ timeout: remaining() }),
+        page.waitForResponse(item => isListRequestPath(pathname(item.url())) && item.request().method() === 'POST', { timeout: remaining() }),
+        button.click({ timeout: remaining() }),
       ]));
       const query = reply.request().postDataJSON();
-      if (globalStationMode && (reply.status() !== 200 || Object.hasOwn(query || {}, 'transitStationCodeList') || query.pageNum !== 1)) throw new CaptureError();
+      if (globalStationMode && (reply.status() !== 200 || query.pageNum !== 1)) throw new CaptureError();
       if (JSON.stringify(query?.transitStationCodeList) !== JSON.stringify(initialFilter) || query.pageSize !== pageSize) throw new CaptureError();
       const value = normalizeListPage(await guarded(() => reply.json()));
       if (!Array.isArray(value?.data?.records)) throw new CaptureError();
+      checkFilter(query, value, value.data.records.length === 0);
       return value;
     });
-    return { page, body, guarded, control, counts,
+    return { page, body, guarded, control, counts, stationFilter,
       allowNameFilter: () => { if (stationBudget) stationBudget.listCap += 2; else maxListRequests += 2; }, queryRouteName,
       nextPage,
       beginRoute: () => { routeDetailRequestCount = 0; } };
@@ -232,23 +256,25 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
       stationBudget = { cap: base, finalized: false, prodStart: prodApiRequestCount, listStart: listRequestCount, listCap: maxListRequests + 1 };
       batchBudget += base;
     };
-    const setStationCap = cap => {
-      if (!stationBudget || stationBudget.finalized || !Number.isSafeInteger(cap) || cap < stationBudget.cap) throw new CaptureError();
+    const setStationCap = (cap, { listAllowance = 0 } = {}) => {
+      if (!stationBudget || stationBudget.finalized || !Number.isSafeInteger(cap) || cap < stationBudget.cap || !Number.isSafeInteger(listAllowance) || listAllowance < 0 || !Number.isSafeInteger(stationBudget.listCap + listAllowance)) throw new CaptureError();
       batchBudget += cap - stationBudget.cap;
       stationBudget.cap = cap;
+      stationBudget.listCap += listAllowance;
       stationBudget.finalized = true;
       if (prodApiRequestCount - stationBudget.prodStart > cap || prodApiRequestCount > batchBudget) throw new LoadLimitError();
     };
-    const result = await capture(globalStationMode ? { page, guarded, control, counts, queryStation, beginStation, setStationCap,
+    const result = await capture(globalStationMode ? { page, guarded, control, counts, queryStation, beginStation, setStationCap, pageDiagnostics,
       batchCap: () => Math.min(batchBudget, maxProdApiRequests ?? batchBudget) } : await queryStation());
     if (failure) throw failure;
     return result;
   } catch (error) {
-    if (batch && listLoaded && onPageFailure) {
+    const failureCallback = listLoaded ? onPageFailure : onEarlyFailure;
+    if (batch && failureCallback) {
       let timer;
       try {
         await Promise.race([
-          Promise.resolve().then(() => onPageFailure({ page, error: failure || error })),
+          Promise.resolve().then(() => failureCallback({ page, error: failure || error, pageDiagnostics })),
           new Promise((_, reject) => { timer = setTimeout(() => reject(new Error()), pageFailureTimeout); }),
         ]);
       } catch { /* Diagnostics must never replace the original failure. */ }
@@ -259,7 +285,7 @@ export async function withPortraitPage({ browserType, statePath, baseUrl, statio
     throw new CaptureError();
   } finally {
     if (page) { page.off('request', onRequest); page.off('response', onResponse); }
-    if (page && batch) page.off('framenavigated', onNavigation);
+    if (page && batch) { page.off('framenavigated', onNavigation); pageDiagnostics.events.detach(); }
     signal?.removeEventListener('abort', onAbort);
     if (browser) await browser.close().catch(() => {});
     onCounts(counts());

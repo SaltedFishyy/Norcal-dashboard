@@ -1,12 +1,15 @@
+import { leaveRouteDetail } from '../src/dms/route-detail-inline.js';
+import { isListRequestPath } from '../src/dms/portrait-endpoints.js';
+import { writePageStateDiagnostic, bestEffortWithin } from '../src/dms/page-state.js';
 import { dmsLanguageNotice } from '../src/dms/portrait-page.js';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { parseStationBatchArgs, parseStationBatchConfig, stationRequestCap, resolveRuntimeDir, checkRuntimeDir,
+import { parseStationBatchArgs, parseStationBatchConfig, stationRequestCap, stationListAllowance, resolveRuntimeDir, checkRuntimeDir,
   resolveStatePath, checkStatePath, parseBaseUrl } from '../src/config.js';
-import { withPortraitPage, CaptureError, InterruptedError, SelectorError } from '../src/dms/portrait-page.js';
-import { readCurrentStation, readHeaderOrigin, restoreHeaderOrigin, assertCurrentStation, switchStation, StationNotInMenuError, StationMismatchError } from '../src/dms/station-switch.js';
+import { withPortraitPage, CaptureError, InterruptedError } from '../src/dms/portrait-page.js';
+import { readCurrentStation, readHeaderOrigin, restoreHeaderOrigin, assertCurrentStation, switchStation, StationNotInMenuError } from '../src/dms/station-switch.js';
 import { captureRouteDetailOnPage, closeRouteDetailModals } from '../src/dms/route-detail-page.js';
 import { transformRoutePortrait } from '../src/transform/route-profile.js';
 import { transformRouteDetail } from '../src/transform/route-detail.js';
@@ -20,7 +23,6 @@ import { createDbBatchSink } from '../src/db/batch-db-sink.js';
 import { connectDb } from '../src/db/connection.js';
 import { writePageFailureDiagnostic } from '../src/dms/batch-diagnostics.js';
 import { readBoundaries } from '../src/store/boundaries-file.js';
-import { selectBatchRoutes } from './dms-scrape-route-details.js';
 
 import { defaultDistrictsPath, validateDistricts } from '../src/store/districts-file.js';
 import { planRefresh } from '../src/batch/refresh-plan.js';
@@ -28,16 +30,8 @@ import { acquireScrapeLock } from '../src/batch/scrape-lock.js';
 import { writeFileAtomic } from '../src/store/atomic-file.js';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-export function validateStationList(body, station, { pageNumber, total } = {}) {
-  if (!(body?.success === true || body?.code === 200) || !Array.isArray(body?.data?.records)
-    || !Number.isSafeInteger(body.data.total) || body.data.total < 0
-    || total !== undefined && body.data.total !== total
-    || body.data.current !== pageNumber || body.data.size !== 100) throw new CaptureError();
-  if (body.data.records.some(record => record?.transitStationName !== station)) throw new StationMismatchError();
-  const expected = Math.min(100, Math.max(0, body.data.total - (pageNumber - 1) * 100));
-  if (body.data.records.length !== expected) throw new CaptureError();
-  selectBatchRoutes(body, station);
-}
+export { validateStationList } from '../src/batch/station-list.js';
+import { validateStationList } from '../src/batch/station-list.js';
 
 export function buildProgressValue({ state, plan, started, now, phase, current, options, routeIndex, skipped, finished, exitCode, stopReason }) {
   const statuses = Object.entries(state?.stations || {});
@@ -57,22 +51,11 @@ export function newStationRecord(station, { stationBase, startTime }) {
     zero_routes: false, request_count: 0, list_request_count: 0, detail_request_count: 0, station_request_cap: stationBase,
     start_time: startTime, end_time: null, duration_ms: 0, locate_method: { L1: 0, L2: 0, L3: 0, L5: 0 },
     integrity: { passed: false, checks: {}, warnings: [] }, boundary_coverage: { with_polygon: 0, no_zcta: 0, not_checked: 0 },
-    stop_reason: null, missing_routes: [] };
+    stop_reason: null, missing_routes: [], detail_skipped_routes: [] };
 }
 
-export function guardRouteNameQuery({ queryName, pageNumber, station, body, total, assertStation, context }) {
-  return async (...params) => {
-    if (pageNumber !== 1) throw new SelectorError('L5 不可用于第 2 页以后');
-    const result = await queryName(...params);
-    await assertStation(context, station);
-    if (!params[1]) {
-      validateStationList(result, station, { pageNumber: 1, total });
-      if (JSON.stringify(result.data.records) !== JSON.stringify(body.data.records)) throw new CaptureError();
-    } else if (!(result.success === true || result.code === 200)
-      || result.data.records.some(row => row.transitStationName !== station)) throw new StationMismatchError();
-    return result;
-  };
-}
+export { guardRouteNameQuery } from '../src/batch/station-list.js';
+import { guardRouteNameQuery } from '../src/batch/station-list.js';
 
 export function markStationStopped(current, { phase, error, loadedRoutes, completedRoutes, currentRoute, routeWritten, automaticListSeen, summaries }) {
   if (phase === 'switch') current.automatic_list_seen = automaticListSeen === true;
@@ -104,7 +87,7 @@ export function buildRunRecord({ options, state, summaries, resumed, runtimeSkip
 
 export async function runStationsBatch({ args = process.argv.slice(2), env = process.env, log = console.log,
   errorLog = console.error, sessionExists = fs.access, session = withPortraitPage, capture = captureRouteDetailOnPage,
-  closeModals = closeRouteDetailModals, readDetails = readRouteDetailsForBatch, readProfiles = readRouteProfiles,
+  closeModals = closeRouteDetailModals, leaveDetail = leaveRouteDetail, readDetails = readRouteDetailsForBatch, readProfiles = readRouteProfiles,
   readState = readStationBatchState, writeBatch = writeStationBatchFile, saveDetail = saveRouteDetail,
   saveSnapshot = saveStationSnapshot, switchTo = switchStation, readStation = readCurrentStation, readOrigin = readHeaderOrigin, restoreOrigin = restoreHeaderOrigin,
   assertStation = assertCurrentStation, boundaryReader = readBoundaries, now = () => new Date(), signals = process, diagnosticFileOps = fs,
@@ -145,20 +128,23 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
       completed_at: current.status === 'completed' ? end.toISOString() : null };
     await persistState(); summaries.push(current);
     await progress();
-    log(`Station ${current.station}: ${current.status}; routes ${current.route_total}; success ${current.success_count}; cached ${current.skipped_cached_count}; failed ${current.failed_count}; requests ${current.request_count}`);
+    log(`Station ${current.station}: ${current.status}; routes ${current.route_total}; success ${current.success_count}; cached ${current.skipped_cached_count}; failed ${current.failed_count}; requests ${current.request_count}${current.detail_skipped_routes.length ? `; detail skipped ${current.detail_skipped_routes.length}` : ''}`);
   };
-  const diagnose = async (page, error) => {
+  const diagnose = async (page, error, pageDiagnostics = context?.pageDiagnostics, early = false) => {
     if (!runtimeDir || diagnosticDone) return;
     diagnosticDone = true;
     const diagnosticError = error.name === 'DbStoreError' ? { name: error.name, message: error.message } : error;
-    await writePageFailureDiagnostic({ runtimeDir, page, error: diagnosticError, currentRoute, phase, now,
+    await bestEffortWithin(() => Promise.all([writePageStateDiagnostic({ runtimeDir, page, pageDiagnostics, station: current?.station, phase, now, fileOps: diagnosticFileOps }),
+      early ? Promise.resolve() : writePageFailureDiagnostic({ runtimeDir, page, error: diagnosticError, currentRoute, phase, now,
       prefix: 'station-batch', fileOps: diagnosticFileOps, errorLog,
       fields: { station: current?.station ?? null, error_type: safeType(error),
         ...(error.click_retry !== undefined ? { click_retry: error.click_retry } : {}),
-        ...(error.click_wait_reason !== undefined ? { click_wait_reason: error.click_wait_reason } : {}) } });
+        ...(error.click_wait_reason !== undefined ? { click_wait_reason: error.click_wait_reason } : {}) } })]), 9000);
   };
   try {
     options = parseStationBatchArgs(args); config = parseStationBatchConfig(env);
+    config.captureDetails ||= options.refresh || options.maxRoutesPerStation !== null;
+    if (!config.captureDetails) log('只更新列表：没有详情缓存的线路本次不抓详情。');
     if (options.scope) {
       plan = planRefresh({ config: validateDistricts(JSON.parse(await fs.readFile(districtsPath, 'utf8'))), scope: options.scope });
       options.stations = plan.stations.map(station => station.code);
@@ -192,8 +178,8 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
     phase = 'capture';
     await session({ statePath: auth.path, baseUrl, globalStationMode: true, batch: true, headless: options.headless,
       maxListRequests: config.maxListRequests, maxDetailRequests: config.maxDetailRequests, maxProdApiRequests: config.batchMax,
-      listRequestPath: '/roadAreaPortrait/home/frontPage/', needsLoginOn401: true, signal: controller.signal, log,
-      onCounts: value => { counts = value; }, pageFailureTimeout: 9500, onPageFailure: ({ page, error }) => diagnose(page, error) }, async shared => {
+      listRequestPath: isListRequestPath, needsLoginOn401: true, signal: controller.signal, log,
+      onCounts: value => { counts = value; }, pageFailureTimeout: 9500, onEarlyFailure: ({ page, error, pageDiagnostics }) => diagnose(page, error, pageDiagnostics, true), onPageFailure: ({ page, error, pageDiagnostics }) => diagnose(page, error, pageDiagnostics) }, async shared => {
       context = shared;
       try {
         const origin = await readOrigin(context);
@@ -208,7 +194,7 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
           current = newStationRecord(station, { stationBase: config.stationBase, startTime: now().toISOString() });
           state.stations[station].status = 'pending'; await persistState();
           context.beginStation(config.stationBase);
-          phase = 'switch'; await progress();
+          phase = 'switch'; context.pageDiagnostics?.events.mark('switch'); await progress();
           try { await switchTo(context, station); }
           catch (error) {
             if (!(error instanceof StationNotInMenuError)) throw error;
@@ -225,14 +211,14 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
           state.stations[station].status = 'in_progress';
           await persistState();
           current.automatic_list_seen = context.automaticListSeen === true;
-          phase = 'list';
-          const listContext = await context.queryStation();
+          phase = 'list'; context.pageDiagnostics?.events.mark('list');
+          const listContext = await context.queryStation(station);
           let body = listContext.body;
           validateStationList(body, station, { pageNumber: 1 }); await assertStation(context, station);
           const total = body.data.total, pages = Math.max(1, Math.ceil(total / 100));
           current.route_total = total; current.zero_routes = total === 0;
-          current.station_request_cap = stationRequestCap(total, config);
-          context.setStationCap(current.station_request_cap); batchCap = context.batchCap();
+          current.station_request_cap = stationRequestCap(total, config, config.captureDetails);
+          context.setStationCap(current.station_request_cap, { listAllowance: stationListAllowance(total) }); batchCap = context.batchCap();
           const records = [], ids = new Set(), names = new Set(), processed = new Set(), fresh = new Set();
           let lastCapture = false;
           for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
@@ -254,6 +240,12 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
               if (!options.refresh && completeRouteDetail(details[String(row.route_id)], row)) {
                 processed.add(row.route_id); completedRoutes.add(row.route_id); current.skipped_cached_count++; continue;
               }
+              if (!config.captureDetails) {
+                current.missing_routes.push(row.route_id);
+                current.detail_skipped_routes.push({ route_id: row.route_id, route_name: row.route_name,
+                  reason: details[String(row.route_id)] == null ? 'no_cache' : 'cache_invalid' });
+                continue;
+              }
               if (options.maxRoutesPerStation !== null && current.success_count >= options.maxRoutesPerStation) {
                 current.missing_routes.push(row.route_id); continue;
               }
@@ -261,7 +253,7 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
               if (lastCapture) await waitBetween('route', config.routeDelay);
               listContext.beginRoute(); listContext.location = null;
               routeWritten = false;
-              phase = 'capture';
+              phase = 'capture'; context.pageDiagnostics?.events.mark('capture');
               const result = await context.guarded(() => capture(listContext, { routeName: row.route_name, routeId: row.route_id }));
               if (result.locateMethod in current.locate_method) current.locate_method[result.locateMethod]++;
               phase = 'transform';
@@ -282,7 +274,7 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
             listContext.queryRouteName = queryName;
             if (pageNumber < pages) {
               phase = 'delay'; await waitBetween('route', config.routeDelay); lastCapture = false;
-              phase = 'list'; body = await listContext.nextPage(pageNumber);
+              phase = 'list'; context.pageDiagnostics?.events.mark('list'); body = await listContext.nextPage(pageNumber);
             }
           }
           phase = 'transform';
@@ -318,7 +310,9 @@ export async function runStationsBatch({ args = process.argv.slice(2), env = pro
         }
         await diagnose(context.page, error); throw error;
       } finally {
+        context.pageDiagnostics?.events.mark('restore');
         try {
+          await leaveDetail(context);
           if (originalKind === 'label') restored = await restoreOrigin(context, { kind: originalKind, value: original });
           else if (original) {
             await switchTo(context, original);

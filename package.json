@@ -12,6 +12,7 @@
     "dms:scrape": "node --env-file-if-exists=.env server/bin/dms-scrape.js",
     "dms:scrape-route-detail": "node --env-file-if-exists=.env server/bin/dms-scrape-route-detail.js",
     "dms:scrape-route-details": "node --env-file-if-exists=.env server/bin/dms-scrape-route-details.js",
+    "dms:probe-portrait": "node --env-file-if-exists=.env server/bin/dms-probe-portrait.js",
     "dms:scrape-stations": "node --env-file-if-exists=.env server/bin/dms-scrape-stations.js",
     "export:tableau-route-zips": "node --env-file-if-exists=.env server/bin/export-tableau-route-zips.js",
     "db:migrate": "node --env-file-if-exists=.env server/bin/db-migrate.js",

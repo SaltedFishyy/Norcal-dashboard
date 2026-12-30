@@ -1,8 +1,6 @@
 import { parseRoutePostalCodes, findPostalCodeConflicts } from './postal-codes.js';
-
-export class SchemaError extends Error {
-  constructor(message) { super(message); this.name = 'SchemaError'; }
-}
+import { difficultyFromCode, SchemaError } from './difficulty.js';
+export { SchemaError } from './difficulty.js';
 
 const fields = {
   dsp_name: 'fleetName', pickup_volume: 'receiptQty', pph: 'actualPph',
@@ -54,9 +52,21 @@ export function transformRoutePortrait(body, { station, fetchedAt }) {
       error(field, value, '不是字符串');
       return null;
     };
+    const v2Difficulty = typeof record.roadAreaDifficulty === 'number' || typeof record.roadAreaDifficultyManual === 'number'
+      || (record.roadAreaDifficulty === null && !own(record, 'roadAreaDifficultyCode') && own(record, 'roadAreaDifficultyJumpCode'));
     for (const [field, source] of Object.entries(fields)) {
       const value = record[source];
-      if (!own(record, source)) {
+      const difficultyValue = field === 'route_difficulty' || field === 'route_difficulty_code' ? record.roadAreaDifficulty
+        : field === 'route_difficulty_manual' || field === 'route_difficulty_manual_code' ? record.roadAreaDifficultyManual : null;
+      if (typeof difficultyValue === 'number') {
+        const difficulty = difficultyFromCode(difficultyValue);
+        row[field] = field.endsWith('_code') ? difficulty.code : difficulty.name;
+        continue;
+      }
+      if (v2Difficulty && !own(record, source)
+        && (source === 'roadAreaDifficultyCode' || source === 'roadAreaDifficultyManualName')) {
+        row[field] = null;
+      } else if (!own(record, source)) {
         row[field] = null;
         error(field, null, '来源字段缺失');
       } else if (numericFields.has(field)) row[field] = number(value, field);

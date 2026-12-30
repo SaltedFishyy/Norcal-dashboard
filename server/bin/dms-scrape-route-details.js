@@ -1,3 +1,4 @@
+import { isListRequestPath } from '../src/dms/portrait-endpoints.js';
 import { dmsLanguageNotice } from '../src/dms/portrait-page.js';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -35,20 +36,8 @@ export function parseBatchArgs(args) {
   return options;
 }
 
-export function selectBatchRoutes(body, station) {
-  if (!Array.isArray(body?.data?.records)) throw new CaptureError();
-  const names = new Set(), ids = new Set();
-  return body.data.records.filter(row => row?.transitStationName === station).map(row => {
-    const routeName = row.roadAreaName, rawId = row.roadAreaId;
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(typeof routeName === 'string' ? routeName : '')
-      || !(typeof rawId === 'number' || typeof rawId === 'string' && /^\d+$/.test(rawId))) throw new CaptureError();
-    const routeId = Number(rawId);
-    if (!Number.isSafeInteger(routeId) || routeId < 1 || names.has(routeName) || ids.has(routeId)) throw new CaptureError();
-    names.add(routeName); ids.add(routeId);
-    return { route_id: routeId, route_name: routeName, result: 'not_run', zip_count: null, detail_requests: 0,
-      locate_method: null, attempts: [] };
-  });
-}
+export { selectBatchRoutes } from '../src/batch/station-list.js';
+import { selectBatchRoutes } from '../src/batch/station-list.js';
 
 export async function runRouteDetailsBatch({ args = process.argv.slice(2), env = process.env, log = console.log,
   errorLog = console.error, sessionExists = fs.access, session = withPortraitPage,
@@ -90,7 +79,7 @@ export async function runRouteDetailsBatch({ args = process.argv.slice(2), env =
     step = 'capture';
     await session({ statePath: state.path, baseUrl, station: options.station, headless: options.headless,
       maxListRequests, maxDetailRequests, maxBatchDetailRequests, maxProdApiRequests, batch: true,
-      listRequestPath: '/roadAreaPortrait/home/frontPage/', needsLoginOn401: true,
+      listRequestPath: isListRequestPath, needsLoginOn401: true,
       signal: controller.signal, log, onCounts: value => { counts = value; },
       pageFailureTimeout: 9500,
       onPageFailure: async ({ page, error }) => {
