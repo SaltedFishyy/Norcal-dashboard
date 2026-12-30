@@ -12,7 +12,7 @@ import { centralFixture } from './central-db-fixtures.js';
 import { snapshot, route, boundaries } from './route-map-fixtures.js';
 import { fixture as mapFixture, Element } from './route-map-web.test.js';
 
-const south = ['CNO01', 'LAX01', 'LAX02', 'LAX03', 'SFV01', 'SFV02', 'VTC01', 'SMX01', 'BKD01', 'FAT01', 'PLM01', 'SAN01', 'YUM02', 'YUM01', 'HNL01'];
+const south = ['CNO01', 'LAX01', 'LAX02', 'LAX03', 'SFV01', 'SFV02', 'SFV03', 'VTC01', 'SMX01', 'BKD01', 'FAT01', 'PLM01', 'SAN01', 'YUM02', 'YUM01', 'HNL01'];
 const phoenix = ['PHX01', 'TUC01', 'CGZ01', 'PRC01', 'LAS01', 'STG01', 'IFP01', 'FLG01'];
 const north = { id: 'north-cal', name_zh: '北加州片区', name_en: 'North Cal District', stations: ['SFO01', 'OAR01', 'SMF01', 'SCK01', 'RNO01', 'RDG01', 'RDG02', 'MOD01', 'MFR01', 'SFO02'] };
 const denver = { id: 'denver', name_zh: '丹佛片区', name_en: 'Denver District', stations: ['DEN01', 'CYS01', 'GJT01', 'ABQ01', 'FMN01', 'SAF01', 'SLC01', 'PIH01', 'TWF01', 'IDA01', 'LGU01', 'BIL01', 'BZN01'], scrape_disabled: { GJT01: 'not_in_dms_menu', BZN01: 'not_in_dms_menu' } };

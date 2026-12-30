@@ -238,7 +238,7 @@ District 可带可选的 `scrape_disabled` 对象：key 必须是本片区 Stati
 ### 南加州片区（2026-10-09）
 
 - SC1 在配置末尾追加 `south-cal`：南加州片区 / Southern California District，保持 `schema_version: 1` 及已有两个片区的内容。
-- Station 固定顺序（2026-11-05 按 SC4 更新）：CNO01 → LAX01 → LAX02 → LAX03 → SFV01 → SFV02 → VTC01 → SMX01 → BKD01 → FAT01 → PLM01 → SAN01 → YUM02 → YUM01 → HNL01。
+- Station 固定顺序（2026-12-29 加入 SFV03，共 16 站，见 [sfv03-station](sfv03-station.md)）：CNO01 → LAX01 → LAX02 → LAX03 → SFV01 → SFV02 → SFV03 → VTC01 → SMX01 → BKD01 → FAT01 → PLM01 → SAN01 → YUM02 → YUM01 → HNL01。
 - SC4（Product Owner 2026-11-05，取代 SC2 / SC3）：LAX02 / LAX03 均保留在南加州，共 15 站，不配置 `scrape_disabled`。刷新时若确认 DMS 菜单已展开、有其他 Station、却没有目标 Station，则关闭菜单并验证页头未变，运行时以 `not_in_dms_menu` 跳过；历史数据与归属保持不变，批次继续。
 - 沿用配置驱动的 API、刷新范围、地图、仓库过滤和前端选择器，没有新增代码分支，也没有修改 `server/src/`、`server/bin/` 或 `web/` 产品代码。
 - 按 SC1 brief 中 Claude 当时确认的状态，原 15 个 Station 都没有快照，继续显示现有“暂无数据”状态。本次没有读取正式运行数据核验，也没有抓取数据。

@@ -91,6 +91,7 @@
 
 - SC4 最终决定（Product Owner 2026-11-05，取代 SC2 / SC3）：LAX02 / LAX03 保留在南加州，共 15 站，不配置 `scrape_disabled`。刷新时确认 DMS 菜单已展开、有其他 Station、却没有目标 Station，关闭菜单并确认页头未变后，以 `not_in_dms_menu` 运行时跳过，继续批次，保留历史数据。以下保留原核对问题及抓取历史。
 
+- [x] SC-Q2 SFV03 的价格：Product Owner 批准登记 SFV03，并对 SFV 报价表做一次 35% 移除上限的同步，2026-12-30 已写入。见 `docs/features/sfv03-station.md`“价格”。
 - [ ] SC-Q1 这 15 个 Station 是否都在 DMS 的站点菜单中，当前账号是否都有权限？原“菜单缺站会停止整个 run，只有静态配置才跳过”的规则已被 SC4 修改（Product Owner 2026-11-05）：经安全确认的菜单缺站在运行时跳过；菜单未展开、没有可见 Station 或关闭验证失败仍停止。此轮不访问 DMS，菜单及权限仍待真实核对。（原问题 2026-10-09）
   - **第一次抓取（2026-10-09，run `87934135…`，`--scope district:south-cal --new-run`）：**
     - CNO01 completed：41 条 Route。

@@ -18,7 +18,7 @@
       "id": "south-cal",
       "name_zh": "南加州片区",
       "name_en": "Southern California District",
-      "stations": ["CNO01", "LAX01", "LAX02", "LAX03", "SFV01", "SFV02", "VTC01", "SMX01", "BKD01", "FAT01", "PLM01", "SAN01", "YUM02", "YUM01", "HNL01"]
+      "stations": ["CNO01", "LAX01", "LAX02", "LAX03", "SFV01", "SFV02", "SFV03", "VTC01", "SMX01", "BKD01", "FAT01", "PLM01", "SAN01", "YUM02", "YUM01", "HNL01"]
     },
     {
       "id": "seattle",
